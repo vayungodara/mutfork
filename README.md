@@ -4,8 +4,8 @@ mutfork tests every mutant of a Rust project in its own live fork of one running
 
 Mutation testing changes your code in small ways and checks that your tests notice. It runs the whole suite once per change, so a suite that writes to a real Redis or Postgres needs a clean database every time. mutfork prepares one VM, captures it with its memory, and forks it for each mutant.
 
-- [Showcase page](https://vayungodara.github.io/mutfork/), with a narrated 44-second demo and the interactive report of each run
-- [HTML report of the `-j 4` run](https://vayungodara.github.io/mutfork/reports/c4.html), the one in the picture below
+- [Showcase page](https://mutfork.vercel.app/), with a narrated 44-second demo and the interactive report of each run
+- [HTML report of the `-j 4` run](https://mutfork.vercel.app/reports/c4.html), the one in the picture below
 - [Repository](https://github.com/vayungodara/mutfork)
 
 ![The report of a live run at -j 4: a score of 78.6%, a fork latency of 161 ms at p50, and nothing left on the cluster](demo/c4-kpi.png)
@@ -35,7 +35,7 @@ Measured on 26 December 2026 with `examples/stateful-ledger`: 15 mutants, and a 
 
 **What these numbers don't show.** Each setting ran once, so there is no spread between runs. Only 15 forks stand behind each p95. The host's CPU was not profiled: the reason for `-j 8` comes from the step times in the JSON.
 
-The raw files are in [`benchmarks/`](benchmarks): the JSON and HTML report of each run, and the full output in `live-run-2.log` (`-j 1` and `-j 4`) and `live-run-3.log` (`-j 8`). The HTML reports are also online: [`-j 1`](https://vayungodara.github.io/mutfork/reports/c1.html), [`-j 4`](https://vayungodara.github.io/mutfork/reports/c4.html) and [`-j 8`](https://vayungodara.github.io/mutfork/reports/c8.html). Two things in `live-run-2.log` need explaining:
+The raw files are in [`benchmarks/`](benchmarks): the JSON and HTML report of each run, and the full output in `live-run-2.log` (`-j 1` and `-j 4`) and `live-run-3.log` (`-j 8`). The HTML reports are also online: [`-j 1`](https://mutfork.vercel.app/reports/c1.html), [`-j 4`](https://mutfork.vercel.app/reports/c4.html) and [`-j 8`](https://mutfork.vercel.app/reports/c8.html). Two things in `live-run-2.log` need explaining:
 
 - Its canary count ended in a `jq` error, from a quoting mistake in the shell. The zeros above are counted from the JSON files, with the command under [Reproduce the numbers](#reproduce-the-numbers).
 - Its list of what is left on the cluster shows `smoke-*` resources. They belong to a manual test of Virtax from earlier that day. Nothing named `mutfork-*` is there. After `-j 8` no such list was taken, so that 0 is mutfork's own check of the cluster.

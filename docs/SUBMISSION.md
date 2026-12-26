@@ -20,11 +20,11 @@ The live runs were on Virtax 0.1.21, on one 8 vCPU server, with 15 mutants. At `
 
 **Repository:** https://github.com/vayungodara/mutfork
 
-**Live showcase and reports:** https://vayungodara.github.io/mutfork/
+**Live showcase and reports:** https://mutfork.vercel.app/
 
-**Live `-j 4` HTML report:** https://vayungodara.github.io/mutfork/reports/c4.html
+**Live `-j 4` HTML report:** https://mutfork.vercel.app/reports/c4.html
 
-**Video:** https://vayungodara.github.io/mutfork/ (the narrated demo is at the top of the page, and the file itself is https://vayungodara.github.io/mutfork/mutfork-demo.mp4)
+**Video:** https://mutfork.vercel.app/ (the narrated demo is at the top of the page, and the file itself is https://mutfork.vercel.app/mutfork-demo.mp4)
 
 ## Demo video, 44 seconds
 
