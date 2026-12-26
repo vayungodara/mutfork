@@ -1,0 +1,246 @@
+# mutfork
+
+mutfork tests every mutant of a Rust project in its own live fork of one running [Virtax](https://docs.virtax.dev) VM, so tests that need a filled database find it already running, with no teardown, no reseeding and nothing written by another mutant.
+
+Mutation testing changes your code in small ways and checks that your tests notice. It runs the whole suite once per change, so a suite that writes to a real Redis or Postgres needs a clean database every time. mutfork prepares one VM, captures it with its memory, and forks it for each mutant.
+
+- [Showcase page](https://vayungodara.github.io/mutfork/), with a narrated 44-second demo and the interactive report of each run
+- [HTML report of the `-j 4` run](https://vayungodara.github.io/mutfork/reports/c4.html), the one in the picture below
+- [Repository](https://github.com/vayungodara/mutfork)
+
+![The report of a live run at -j 4: a score of 78.6%, a fork latency of 161 ms at p50, and nothing left on the cluster](demo/c4-kpi.png)
+
+## Live results
+
+Measured on 26 December 2026 with `examples/stateful-ledger`: 15 mutants, and a Redis filled by 282,252 commands. Virtax 0.1.21 ran on one host with 8 vCPUs and 32 GiB. Each VM had 2 vCPUs and 2 GiB.
+
+| | `-j 1` | `-j 4` | `-j 8` |
+| - | -: | -: | -: |
+| Fork latency, p50 | 125.0 ms | 161.6 ms | 339.7 ms |
+| Fork latency, p95 | 149.3 ms | 256.3 ms | 467.6 ms |
+| Fork latency, max | 155.3 ms | 298.6 ms | 533.3 ms |
+| Mutant phase, wall clock | 40.7 s | **18.8 s** | 22.8 s |
+| **Measured speedup over `-j 1`** | 1.00× | **2.17×** | **1.79×** |
+| Build of one mutant, median | 1.9 s | 3.7 s | 7.0 s |
+| Preparing the source VM, once | 42.1 s | 41.0 s | 42.0 s |
+| Whole command, start to end | 87.1 s | 63.1 s | 69.1 s |
+| Mutation score | 78.6% | 78.6% | 78.6% |
+| Killed / timeout / survived / unviable / error | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 |
+| Mutants the state-bleed canary failed for | 0 | 0 | 0 |
+| VMs, points, disks and networks left | 0 | 0 | 0 |
+
+**`-j 8` is slower than `-j 4` here.** Eight forks run eight `rustc` builds and eight Redis servers in VMs that ask for 16 vCPUs, next to Virtax itself, on a host that has 8. The median build goes from 3.7 s to 7.0 s, and that costs more than the extra forks gain. Of the three settings measured, `-j 4` is the sweet spot for this host.
+
+**The speedup is wall clock against wall clock.** The reports also show a `speedup` of 3.67× at `-j 4` and 5.91× at `-j 8`. That number is all the mutants' own times added up, divided by the wall clock. It flatters a crowded host, because a slow build counts as work done. The table divides the `-j 1` wall clock by the other run's.
+
+**What these numbers don't show.** Each setting ran once, so there is no spread between runs. Only 15 forks stand behind each p95. The host's CPU was not profiled: the reason for `-j 8` comes from the step times in the JSON.
+
+The raw files are in [`benchmarks/`](benchmarks): the JSON and HTML report of each run, and the full output in `live-run-2.log` (`-j 1` and `-j 4`) and `live-run-3.log` (`-j 8`). The HTML reports are also online: [`-j 1`](https://vayungodara.github.io/mutfork/reports/c1.html), [`-j 4`](https://vayungodara.github.io/mutfork/reports/c4.html) and [`-j 8`](https://vayungodara.github.io/mutfork/reports/c8.html). Two things in `live-run-2.log` need explaining:
+
+- Its canary count ended in a `jq` error, from a quoting mistake in the shell. The zeros above are counted from the JSON files, with the command under [Reproduce the numbers](#reproduce-the-numbers).
+- Its list of what is left on the cluster shows `smoke-*` resources. They belong to a manual test of Virtax from earlier that day. Nothing named `mutfork-*` is there. After `-j 8` no such list was taken, so that 0 is mutfork's own check of the cluster.
+
+## How it works
+
+```text
+   your project
+        │  upload
+        ▼
+┌──────────────────────────────────────────────┐
+│ source VM                      prepared once │
+│   1. boot rust:1-slim                        │
+│   2. start Redis, load 282,252 commands      │
+│   3. cargo test --no-run                     │
+└───────────────────────┬──────────────────────┘
+                        │  vx machine capture
+                        ▼
+┌──────────────────────────────────────────────┐
+│ point: live RAM + frozen boot disk           │
+└───┬────────────┬───────────┬───────────┬─────┘
+    │            │           │           │      vx disk copy
+    ▼            ▼           ▼           ▼      vx machine create --point
+┌─────────┐  ┌────────┐  ┌────────┐  ┌────────┐
+│ control │  │ m1     │  │ m2     │  │ m15    │ one live fork each,
+│         │  │        │  │        │… │        │ -j N at a time
+│ no edit │  │ mutate │  │ mutate │  │ mutate │
+│ build   │  │ build  │  │ build  │  │ build  │ the same Redis process,
+│ test    │  │ test   │  │ test   │  │ test   │ still running, still full
+│ canary  │  │ canary │  │ canary │  │ canary │ fails on another run's writes
+└───┬─────┘  └───┬────┘  └───┬────┘  └───┬────┘
+    ▼            ▼           ▼           ▼
+  each VM goes, with its disk, once its result is in
+                        │
+                        ▼
+  the source VM, point, disks and network go,
+  and mutfork asks the cluster what is left
+```
+
+1. mutfork finds the mutants on your computer, by parsing every `.rs` file under a `src` directory.
+2. It makes a network and a boot disk from an OCI image, and boots the source VM.
+3. It uploads the project to `/work`, then runs the setup and build commands. `target/`, `.git/` and `.env` are never uploaded.
+4. It captures a point of the running VM. The point holds the VM's memory, its processes and a frozen copy of its disk.
+5. It forks once without a mutation. If the tests fail there, the run stops: otherwise a broken fork would look like a perfect score.
+6. For each mutant it copies the point's disk, starts a machine from the point, writes the changed file, builds, tests and removes the machine.
+7. It removes everything the run made, also after a failure or a panic, and asks the cluster what is left. A mutant whose fork fails is an `error`, and the others go on.
+
+### How state bleed is caught
+
+The ledger's tests move money, use up ids, hit rate limits and pay out a whole batch, and they never clean up. `state_bleed_canary` reads the database before any of them changes it. It fails if another run has used this Redis, if a count or the sum of all money differs, or if this Redis is not the very process that was filled.
+
+In each live run the canary passed in the control fork and in the 13 mutants whose tests ran to the end. The other two give no answer: one does not compile, and one ran into the timeout.
+
+That timeout is `m12`. It turns `> 0` into `>= 0` in the loop that pays the batch, so the loop never ends. The 5 s limit stopped it, its VM was removed, and the other mutants went on.
+
+## What is new
+
+`cargo-mutants` gives each parallel job its own copy of the source tree. A database is outside that copy, and [its docs](https://mutants.rs/parallelism.html) say that a suite which talks to one may not work with parallel jobs. mutfork copies the whole running machine instead, so each mutant has a database of its own, running and filled.
+
+All of mutfork's code was written during the Virtax Holiday Hackathon, starting on 26 December 2026. It drives Virtax through the `vx` command line. The only third-party code is the crates in `Cargo.toml`.
+
+## Quickstart
+
+You need Rust 1.90 or later. This lists the mutants and needs no cluster:
+
+```bash
+git clone https://github.com/vayungodara/mutfork
+cd mutfork
+cargo build --release
+export PATH="$PWD/target/release:$PATH"
+mutfork mutants examples/stateful-ledger
+```
+
+To run them you need a Virtax cluster and `vx` 0.1.21. [One server](https://docs.virtax.dev/setup/install/one-server.md) is enough.
+
+```bash
+export VIRTAX_API=192.0.2.10     # your cluster's API address, or use --api
+mutfork run examples/stateful-ledger -j 4 \
+  --api-key-file ~/.config/virtax/api-key \
+  --json reports/c4.json --html reports/c4.html
+```
+
+`VIRTAX_API_KEY` works in place of `--api-key-file`. The key is given to `vx` in its environment, never as an argument, and never enters a VM.
+
+`mutfork run` exits with 0 when every mutant was tried, survivors included, and nothing is left on the cluster. Otherwise it exits with 1.
+
+The ledger installs Redis with `apt-get` in the source VM, so VMs must reach the internet. On a host that also runs Docker, Docker's firewall blocks them until you add two rules:
+
+```bash
+sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
+sudo iptables -I DOCKER-USER -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+```
+
+`examples/pricing` has no dependencies and needs no internet in the VM.
+
+### Clean up after an interrupted run
+
+Ctrl-C leaves the run's VMs on the cluster. The first line of a run has its id:
+
+```bash
+mutfork clean --run ID   # that run only
+mutfork clean --all      # every run, those still going included
+```
+
+Only things tagged `mutfork` whose name starts with `mutfork-` are touched.
+
+### Reproduce the numbers
+
+```bash
+for n in 1 4 8; do
+  mutfork run examples/stateful-ledger -j $n \
+    --api-key-file ~/.config/virtax/api-key \
+    --json reports/c$n.json --html reports/c$n.html
+done
+```
+
+These two commands print the speedups and the canary's failures. Put `benchmarks` in place of `reports` to check the table above:
+
+```bash
+jq -s '.[0].timing.wall_ms as $one | .[] | $one / .timing.wall_ms' reports/c1.json reports/c4.json reports/c8.json
+jq '[.mutants[] | select(.killed_by | index("state_bleed_canary"))] | length' reports/c1.json reports/c4.json reports/c8.json
+```
+
+## Reading a result
+
+| Outcome | Meaning | In the score |
+| - | - | - |
+| killed | The tests failed | noticed |
+| timeout | The tests did not end in time | noticed |
+| survived | The tests passed: nothing checks this code | not noticed |
+| unviable | The mutant does not compile | left out |
+| error | The cluster failed, not the tests | left out |
+
+The score is noticed ÷ (noticed + survived). For the ledger that is 11 of 14. Its three survivors are gaps left in the tests on purpose:
+
+| Survivor | What no test notices |
+| - | - |
+| `amount <= 0` → `amount < 0` | A transfer of nothing is accepted |
+| `available < total` → `available <= total` | Nobody can spend their last cent |
+| `fee(amount) / 2` → `fee(amount) * 2` | Batches charge four times the fee, and the books still balance |
+
+### Reports
+
+The summary is always printed. `--json PATH` and `--html PATH` write the whole report too. The HTML page is one file that loads nothing from the network.
+
+| In the JSON | What it is |
+| - | - |
+| `run` | The image, the size, the commands, the concurrency, the timeout |
+| `summary` | A count for each outcome, `score` from 0 to 1, and `leaked`: things left on the cluster |
+| `prepare`, `control` | The work done once, and the fork without a mutation |
+| `fork_latency` | `p50_ms`, `p95_ms`, `max_ms` and `mean_ms`, from asking for the disk copy until the fork runs |
+| `timing` | `wall_ms`, `sequential_ms` and `speedup`, which is the second divided by the first |
+| `survivors` | Each surviving mutant with the line before and after, and three lines around it |
+| `mutants` | Each mutant with its outcome, the tests that failed, and the time of each step |
+
+The printed summary and the HTML page cut milliseconds to whole numbers, so the 161.6 ms in the JSON is 161 ms there.
+
+## Your own project
+
+A `mutfork.toml` in the project's directory can have any of `image`, `cpus`, `memory`, `setup`, `build`, `test`, `timeout` and `concurrency`. An option on the command line wins over it. A name that does not exist is an error.
+
+```toml
+setup = "sh setup.sh"
+timeout = 5
+```
+
+**Services.** Start what the tests need in the setup command, in the background. `redis-server --daemonize yes` works. A process with a session of its own lives on when `vx machine exec` returns. Send its output to a file or `/dev/null`, because the command's pipes close behind it.
+
+**Dependencies.** The default setup is `cargo fetch`, so a project with dependencies needs a source VM that reaches the internet, or vendored crates. Builds and tests after that are `--offline`.
+
+**Concurrency.** `-j N` is how many forks run at the same time: 4 unless given. Start with the host's vCPUs divided by `--cpus`, which is 4 on the host above.
+
+### Mutations
+
+| Code | Becomes |
+| - | - |
+| `+` `-` `*` `/` `%` | `-` `+` `/` `*` `*` |
+| `+=` `-=` `*=` `/=` | `-=` `+=` `/=` `*=` |
+| `<` `<=` `>` `>=` | `<=` `<` `>=` `>` |
+| `==` `!=` | `!=` `==` |
+| `&&` `\|\|` | `\|\|` `&&` |
+| `!x` | `x` |
+| `true` `false` | `false` `true` |
+
+Types, patterns, attributes, code inside macros, `#[test]` functions and `#[cfg(test)]` modules are left alone.
+
+## The code
+
+| File | What it has |
+| - | - |
+| `src/mutate.rs` | The mutation operators |
+| `src/project.rs` | Which files are mutated and uploaded |
+| `src/settings.rs` | The options and `mutfork.toml` |
+| `src/runner.rs` | The run, the parallel workers and the cleanup |
+| `src/report.rs` | The outcomes, the numbers, and the text and JSON reports |
+| `src/html.rs`, `src/html/` | The HTML report |
+| `src/virtax.rs` | The `Virtax` trait: the operations a cluster must offer |
+| `src/vx.rs` | The real backend, which runs the `vx` command line |
+| `src/mock.rs` | The in-memory backend for tests |
+| `examples/stateful-ledger` | A payments ledger whose tests change a real Redis |
+| `examples/pricing` | A small target whose tests have gaps on purpose |
+| `docs/` | The showcase page, with its demo and copies of the reports in `benchmarks/` |
+
+`cargo test` runs 47 tests and needs no cluster and no Redis. Whole runs use the mock, and the real backend is tested against a scripted `vx`. `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with `cargo`, each against its own copy of the filled database, which `tests/fake_redis` serves.
+
+## License
+
+[MIT](LICENSE)

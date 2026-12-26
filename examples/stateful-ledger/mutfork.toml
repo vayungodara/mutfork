@@ -1,0 +1,8 @@
+# What `mutfork run` uses for this project. Options on the command line win.
+
+# Installs, starts and fills Redis in the source VM, once. Every fork begins
+# with that same Redis process running and all its data in memory.
+setup = "sh setup.sh"
+
+# Seconds. The tests take well under one; only a mutant that never ends needs more.
+timeout = 5

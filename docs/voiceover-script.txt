@@ -1,0 +1,13 @@
+Mutation testing breaks your code to see if your tests notice. Mutfork fills a real Redis in one VM, then captures it live.
+
+Every mutant gets its own live fork of that VM. Redis is already running in there, and it's already full.
+
+When a mutant is done, its VM is removed.
+
+Three mutants got past the tests. One did because nothing tests a transfer of zero.
+
+The forks are the thin blue edges. The orange is compiling, and eight at once gets slow.
+
+Four at once was fastest here, 2.17 times as fast as one.
+
+The check for another fork's data never failed.

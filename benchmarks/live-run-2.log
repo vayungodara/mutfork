@@ -1,0 +1,190 @@
+=== LIVE RUN 2 START: 2026-12-26T22:59:41Z ===
+
+>>> RUN -j 1 (2026-12-26T22:59:41Z) <<<
+run 6b3046ddx5150: 15 mutants
+fetching docker.io/library/rust:1-slim
+booting the source VM
+setup: sh setup.sh
+build: cargo test --offline --no-run
+captured the live VM in 1.6 s
+tests pass without a mutation (fork 114 ms, build 1.6 s, tests 275 ms, all 2.3 s); timeout 5 s
+  m1  killed    src/lib.rs:31:13 replace `*` with `/`  (fork 135 ms, build 1.8 s, tests 229 ms, all 2.4 s)
+  m2  killed    src/lib.rs:31:24 replace `/` with `*`  (fork 146 ms, build 1.7 s, tests 306 ms, all 2.5 s)
+  m3  unviable  src/lib.rs:35:31 replace `+` with `-`  (fork 117 ms, build 1.0 s, all 1.4 s)
+  m4  survived  src/lib.rs:81:19 replace `<=` with `<`  (fork 103 ms, build 1.9 s, tests 239 ms, all 2.5 s)
+  m5  killed    src/lib.rs:81:24 replace `||` with `&&`  (fork 140 ms, build 1.9 s, tests 222 ms, all 2.5 s)
+  m6  killed    src/lib.rs:81:32 replace `==` with `!=`  (fork 115 ms, build 1.8 s, tests 264 ms, all 2.4 s)
+  m7  killed    src/lib.rs:84:12 delete `!`  (fork 155 ms, build 1.8 s, tests 233 ms, all 2.4 s)
+  m8  killed    src/lib.rs:87:28 replace `+` with `-`  (fork 136 ms, build 1.8 s, tests 244 ms, all 2.4 s)
+  m9  killed    src/lib.rs:88:45 replace `+` with `-`  (fork 107 ms, build 2.0 s, tests 233 ms, all 2.6 s)
+ m10  survived  src/lib.rs:89:22 replace `<` with `<=`  (fork 138 ms, build 1.8 s, tests 229 ms, all 2.4 s)
+ m11  killed    src/lib.rs:102:17 replace `<=` with `<`  (fork 115 ms, build 1.9 s, tests 284 ms, all 2.5 s)
+ m12  timeout   src/lib.rs:108:60 replace `>` with `>=`  (fork 120 ms, build 2.0 s, tests 5.0 s, all 7.5 s)
+ m13  survived  src/lib.rs:115:35 replace `/` with `*`  (fork 124 ms, build 1.9 s, tests 219 ms, all 2.4 s)
+ m14  killed    src/lib.rs:117:39 replace `-` with `+`  (fork 130 ms, build 1.8 s, tests 237 ms, all 2.4 s)
+ m15  killed    src/lib.rs:119:21 replace `+=` with `-=`  (fork 107 ms, build 1.9 s, tests 217 ms, all 2.4 s)
+
+  project         stateful-ledger
+  concurrency     1
+  mutants         15
+    killed        10
+    timeout       1
+    survived      3
+    unviable      1
+    error         0
+  mutation score  78.6% (11 of 14 noticed)
+  fork latency    p50 124 ms, p95 149 ms, max 155 ms (15 forks)
+  wall clock      40.7 s
+  sequential sum  40.7 s
+  speedup         1.00x
+  prepared once   42.1 s (boot 33.0 s, setup 6.5 s, build 2.5 s), captured in 1.6 s
+  left behind     0
+
+surviving mutants, which no test noticed:
+
+  src/lib.rs:81:19 replace `<=` with `<`
+    - if amount <= 0 || from == to {
+    + if amount < 0 || from == to {
+
+  src/lib.rs:89:22 replace `<` with `<=`
+    - if available < total {
+    + if available <= total {
+
+  src/lib.rs:115:35 replace `/` with `*`
+    - let fee = fee(amount) / 2;
+    + let fee = fee(amount) * 2;
+
+wrote reports/c1.json
+wrote reports/c1.html
+	Command being timed: "./target/release/mutfork run examples/stateful-ledger -j 1 --api-key-file /home/boxd/.config/virtax/api-key --json reports/c1.json --html reports/c1.html"
+	User time (seconds): 0.30
+	System time (seconds): 0.43
+	Percent of CPU this job got: 0%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:27.06
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 12488
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 71953
+	Voluntary context switches: 2540
+	Involuntary context switches: 85
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 96
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+EXIT_c1=0
+
+>>> RUN -j 4 (2026-12-26T23:01:08Z) <<<
+run 6b304734x5704: 15 mutants
+fetching docker.io/library/rust:1-slim
+booting the source VM
+setup: sh setup.sh
+build: cargo test --offline --no-run
+captured the live VM in 572 ms
+tests pass without a mutation (fork 130 ms, build 1.8 s, tests 258 ms, all 2.4 s); timeout 5 s
+  m3  unviable  src/lib.rs:35:31 replace `+` with `-`  (fork 167 ms, build 2.1 s, all 2.6 s)
+  m1  killed    src/lib.rs:31:13 replace `*` with `/`  (fork 161 ms, build 3.6 s, tests 370 ms, all 4.4 s)
+  m4  survived  src/lib.rs:81:19 replace `<=` with `<`  (fork 298 ms, build 3.6 s, tests 337 ms, all 4.5 s)
+  m2  killed    src/lib.rs:31:24 replace `/` with `*`  (fork 238 ms, build 3.7 s, tests 326 ms, all 4.6 s)
+  m5  killed    src/lib.rs:81:24 replace `||` with `&&`  (fork 129 ms, build 3.5 s, tests 364 ms, all 4.3 s)
+  m6  killed    src/lib.rs:81:32 replace `==` with `!=`  (fork 121 ms, build 4.0 s, tests 438 ms, all 4.9 s)
+  m8  killed    src/lib.rs:87:28 replace `+` with `-`  (fork 197 ms, build 4.1 s, tests 341 ms, all 4.8 s)
+  m7  killed    src/lib.rs:84:12 delete `!`  (fork 187 ms, build 4.2 s, tests 353 ms, all 5.0 s)
+  m9  killed    src/lib.rs:88:45 replace `+` with `-`  (fork 104 ms, build 3.7 s, tests 383 ms, all 4.4 s)
+ m10  survived  src/lib.rs:89:22 replace `<` with `<=`  (fork 103 ms, build 3.7 s, tests 388 ms, all 4.5 s)
+ m11  killed    src/lib.rs:102:17 replace `<=` with `<`  (fork 173 ms, build 3.8 s, tests 412 ms, all 4.6 s)
+ m13  survived  src/lib.rs:115:35 replace `/` with `*`  (fork 137 ms, build 3.5 s, tests 304 ms, all 4.1 s)
+ m14  killed    src/lib.rs:117:39 replace `-` with `+`  (fork 112 ms, build 2.9 s, tests 298 ms, all 3.5 s)
+ m15  killed    src/lib.rs:119:21 replace `+=` with `-=`  (fork 122 ms, build 2.9 s, tests 260 ms, all 3.5 s)
+ m12  timeout   src/lib.rs:108:60 replace `>` with `>=`  (fork 166 ms, build 3.8 s, tests 5.0 s, all 9.3 s)
+
+  project         stateful-ledger
+  concurrency     4
+  mutants         15
+    killed        10
+    timeout       1
+    survived      3
+    unviable      1
+    error         0
+  mutation score  78.6% (11 of 14 noticed)
+  fork latency    p50 161 ms, p95 256 ms, max 298 ms (15 forks)
+  wall clock      18.8 s
+  sequential sum  69.0 s
+  speedup         3.67x
+  prepared once   41.0 s (boot 32.4 s, setup 6.3 s, build 2.3 s), captured in 572 ms
+  left behind     0
+
+surviving mutants, which no test noticed:
+
+  src/lib.rs:81:19 replace `<=` with `<`
+    - if amount <= 0 || from == to {
+    + if amount < 0 || from == to {
+
+  src/lib.rs:89:22 replace `<` with `<=`
+    - if available < total {
+    + if available <= total {
+
+  src/lib.rs:115:35 replace `/` with `*`
+    - let fee = fee(amount) / 2;
+    + let fee = fee(amount) * 2;
+
+wrote reports/c4.json
+wrote reports/c4.html
+	Command being timed: "./target/release/mutfork run examples/stateful-ledger -j 4 --api-key-file /home/boxd/.config/virtax/api-key --json reports/c4.json --html reports/c4.html"
+	User time (seconds): 0.35
+	System time (seconds): 0.40
+	Percent of CPU this job got: 1%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:03.13
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 12520
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 3
+	Minor (reclaiming a frame) page faults: 72132
+	Voluntary context switches: 2521
+	Involuntary context switches: 574
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 96
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
+EXIT_c4=0
+
+=== MEASURED SPEEDUP & CANARY CHECK ===
+measured_speedup_wall_ms: 2.16726924203296
+canary_kills_c1_c4: jq: error: state_bleed_canary/0 is not defined at <top-level>, line 1:
+[.mutants[] | select(.killed_by | index(state_bleed_canary))] | length                                        
+jq: 1 compile error
+
+
+=== VIRTAX LEFTOVERS CHECK ===
+--- machines ---
+ID                        NAME         KIND  PHASE    CPUS  MEMORY  WORKER
+mch_fb9338ad7d2c59ec6a4b  smoke-src    oci   running  1     1 GiB   worker-0
+mch_1702cba41b4e8a75a3e3  smoke-fork   oci   running  1     1 GiB   worker-0
+mch_0bbf6e99a13c2aa2cd69  smoke-fork2  oci   running  1     1 GiB   worker-0
+--- points ---
+ID                        NAME         MACHINE                   KIND  READY
+pnt_7fb5196bd53451feb56d  smoke-point  mch_fb9338ad7d2c59ec6a4b  oci   yes
+--- disks ---
+ID                        NAME              SIZE    STATE   IMAGE
+dsk_37fedd22166fb1a2844b  smoke-boot        10 GiB  ready   docker.io/library/busybox:1.37
+dsk_d7892e7ff611ce882d71                    10 GiB  frozen  docker.io/library/busybox:1.37
+dsk_0c40a6d3bf27bb25aa8b  smoke-fork-boot   10 GiB  ready   docker.io/library/busybox:1.37
+dsk_8862a8e545a7989676c7  smoke-fork2-boot  10 GiB  ready   docker.io/library/busybox:1.37
+--- networks ---
+ID                        NAME       CONNECTED  LEARNED
+net_31334b54d951253d24fc  smoke-net
+=== LIVE RUN 2 END: 2026-12-26T23:02:12Z ===

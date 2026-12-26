@@ -1,0 +1,464 @@
+//! Runs every mutant in its own fork of one prepared, running VM.
+
+use std::any::Any;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use anyhow::{Context, Result, anyhow, bail};
+
+use crate::mutate::Mutant;
+use crate::project;
+use crate::report::{Outcome, Prepared, Report, Tested, Timing, human};
+use crate::virtax::{Boot, Exec, Exit, Fork, Kind, Resource, Virtax};
+
+/// Where the project is inside every machine.
+pub const WORKDIR: &str = "/work";
+/// How long the setup, the first build or one mutant's build may take.
+const BUILD_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// The test timeout when none is given: this many times the unmutated run, and
+/// never less than the floor, because short runs vary most.
+const TIMEOUT_FACTOR: u32 = 5;
+const TIMEOUT_FLOOR: Duration = Duration::from_secs(10);
+/// How often the end of a run tries to remove what is left, and the wait
+/// between two tries. A cluster that elects a leader is back within seconds.
+const SWEEPS: u32 = 5;
+const SWEEP_PAUSE: Duration = Duration::from_millis(500);
+
+/// What to run, and in which kind of machine.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Names this run's resources, `mutfork-<run>-...`. Has no `-` in it.
+    pub run: String,
+    pub image: String,
+    pub cpus: u32,
+    pub memory: String,
+    /// Run once in the source VM, before the build. What it leaves running
+    /// runs in every fork.
+    pub setup: String,
+    /// Run in the source VM and again in each fork. A mutant it fails for is unviable.
+    pub build: String,
+    pub test: String,
+    pub timeout: Option<Duration>,
+    /// How many forks run at the same time.
+    pub concurrency: usize,
+}
+
+/// Tests every mutant of the project, and removes all it made on the cluster.
+///
+/// # Errors
+///
+/// Fails when the project has no mutants, the source VM cannot be prepared, or
+/// the tests do not pass without a mutation. A failure in one fork is that
+/// mutant's [`Outcome::Error`] instead.
+pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
+    let files = project::files(root)?;
+    let mutants = project::mutants(root, &files)?;
+    if mutants.is_empty() {
+        bail!("found nothing to mutate in {}", root.display());
+    }
+    let archive = project::archive(root, &files)?;
+    let name = root.canonicalize()?;
+    let name = name.file_name().unwrap_or_default().to_string_lossy();
+    eprintln!("run {}: {} mutants", config.run, mutants.len());
+
+    // A panic is held back until the cluster is clean, and then goes on.
+    let measured = panic::catch_unwind(AssertUnwindSafe(|| {
+        measure(vx, config, &name, &archive, &mutants)
+    }));
+    let leaked = sweep(vx, &config.run);
+    let mut report = measured.unwrap_or_else(|panic| panic::resume_unwind(panic))?;
+    report.leaked = leaked;
+    Ok(report)
+}
+
+fn measure(
+    vx: &dyn Virtax,
+    config: &Config,
+    project: &str,
+    archive: &[u8],
+    mutants: &[Mutant],
+) -> Result<Report> {
+    let started = SystemTime::now();
+    let (template, prepared) = prepare(vx, config, archive)?;
+    let (control, timeout) = template.control(&mutants[0])?;
+    let first = Instant::now();
+    let tested = template.test_all(mutants, timeout);
+    Ok(Report {
+        project: project.to_owned(),
+        config: config.clone(),
+        started,
+        timeout,
+        prepared,
+        control,
+        tested,
+        wall: first.elapsed(),
+        leaked: None,
+    })
+}
+
+/// Removes all a run made, again until nothing is left, and gives how many
+/// things still are: `None` when the cluster does not say.
+fn sweep(vx: &dyn Virtax, run: &str) -> Option<usize> {
+    let prefix = resource_name(run, "");
+    let mut left = None;
+    for attempt in 1..=SWEEPS {
+        let cleaned = clean(vx, Some(run));
+        left = Kind::TEARDOWN.into_iter().try_fold(0, |count, kind| {
+            let listed = vx.list(kind).ok()?;
+            let ours = listed.iter().filter(|one| one.name.starts_with(&prefix));
+            Some(count + ours.count())
+        });
+        if left == Some(0) {
+            break;
+        }
+        if attempt < SWEEPS {
+            thread::sleep(SWEEP_PAUSE);
+            continue;
+        }
+        if let Err(error) = cleaned {
+            eprintln!("warning: {error:#}");
+        }
+        eprintln!("warning: remove what is left with: mutfork clean --run {run}");
+    }
+    left
+}
+
+/// Removes what one run made, or every run, and gives what it removed.
+///
+/// # Errors
+///
+/// Fails when something could not be listed or removed, after trying the rest.
+pub fn clean(vx: &dyn Virtax, run: Option<&str>) -> Result<Vec<Resource>> {
+    let prefix = run.map_or("mutfork-".to_owned(), |run| resource_name(run, ""));
+    remove_named(vx, |name| name.starts_with(&prefix))
+}
+
+/// Removes everything whose name is wanted, users before what they use.
+fn remove_named(vx: &dyn Virtax, wanted: impl Fn(&str) -> bool) -> Result<Vec<Resource>> {
+    let mut removed = Vec::new();
+    let mut failures = Vec::new();
+    for kind in Kind::TEARDOWN {
+        let listed = match vx.list(kind) {
+            Ok(listed) => listed,
+            Err(error) => {
+                failures.push(format!("{error:#}"));
+                continue;
+            }
+        };
+        for resource in listed.into_iter().filter(|one| wanted(&one.name)) {
+            match vx.remove(kind, &resource.id) {
+                Ok(()) => removed.push(resource),
+                Err(error) => failures.push(format!("{}: {error:#}", resource.name)),
+            }
+        }
+    }
+    if !failures.is_empty() {
+        bail!("not everything was removed:\n  {}", failures.join("\n  "));
+    }
+    Ok(removed)
+}
+
+fn resource_name(run: &str, role: &str) -> String {
+    format!("mutfork-{run}-{role}")
+}
+
+/// A captured VM with the project built in it, ready to be forked.
+struct Template<'a> {
+    vx: &'a dyn Virtax,
+    config: &'a Config,
+    network: String,
+    point: String,
+    disk: String,
+}
+
+/// Boots the source VM, builds the project in it and captures it.
+fn prepare<'a>(
+    vx: &'a dyn Virtax,
+    config: &'a Config,
+    archive: &[u8],
+) -> Result<(Template<'a>, Prepared)> {
+    let name = |role| resource_name(&config.run, role);
+    let started = Instant::now();
+    let network = vx.create_network(&name("net"))?;
+    eprintln!("fetching {}", config.image);
+    let boot = vx.create_disk_from_image(&name("boot"), &config.image)?;
+    eprintln!("booting the source VM");
+    let source = vx.create_machine(&Boot {
+        name: &name("source"),
+        disk: &boot,
+        network: &network,
+        cpus: config.cpus,
+        memory: &config.memory,
+    })?;
+    vx.unpack(&source, archive, WORKDIR)?;
+    let boot = started.elapsed();
+    let once = |step, command| {
+        eprintln!("{step}: {command}");
+        let started = Instant::now();
+        let ran = vx.exec(&Exec {
+            machine: &source,
+            cwd: WORKDIR,
+            command,
+            timeout: BUILD_LIMIT,
+        })?;
+        if ran.exit != Exit::Code(0) {
+            bail!(
+                "the {step} failed in the source VM ({:?}):\n{}",
+                ran.exit,
+                tail(&ran.output)
+            );
+        }
+        Ok(started.elapsed())
+    };
+    let setup = once("setup", &config.setup)?;
+    let build = once("build", &config.build)?;
+    let started = Instant::now();
+    let point = vx.capture(&name("point"), &source)?;
+    let prepared = Prepared {
+        boot,
+        setup,
+        build,
+        capture: started.elapsed(),
+    };
+    eprintln!("captured the live VM in {}", human(prepared.capture));
+    let disk = vx.point_boot_disk(&point)?;
+    let template = Template {
+        vx,
+        config,
+        network,
+        point,
+        disk,
+    };
+    Ok((template, prepared))
+}
+
+/// What the tests said about one fork.
+struct Judged {
+    outcome: Outcome,
+    output: String,
+}
+
+impl Template<'_> {
+    /// Tests the project unmutated in a fork of its own, and gives the timeout
+    /// for the mutants. Without this a fork in which the tests cannot pass at
+    /// all would look like a perfect score.
+    fn control(&self, any: &Mutant) -> Result<(Timing, Duration)> {
+        let limit = self.config.timeout.unwrap_or(BUILD_LIMIT);
+        let (timing, judged) = self.trial("control", &any.file, any.source(), limit);
+        let judged = judged.context("the fork without a mutation failed")?;
+        if judged.outcome != Outcome::Survived {
+            bail!(
+                "the tests do not pass without a mutation ({}):\n{}",
+                judged.outcome.label(),
+                tail(&judged.output)
+            );
+        }
+        let timeout = self
+            .config
+            .timeout
+            .unwrap_or_else(|| TIMEOUT_FLOOR.max(timing.test.unwrap_or_default() * TIMEOUT_FACTOR));
+        eprintln!(
+            "tests pass without a mutation ({}); timeout {} s",
+            steps(&timing),
+            timeout.as_secs()
+        );
+        Ok((timing, timeout))
+    }
+
+    /// Tests the mutants, as many at a time as the configuration says.
+    fn test_all(&self, mutants: &[Mutant], timeout: Duration) -> Vec<Tested> {
+        let first = Instant::now();
+        let next = AtomicUsize::new(0);
+        let work = |worker| {
+            let mut tested = Vec::new();
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(mutant) = mutants.get(index) else {
+                    return tested;
+                };
+                let started = first.elapsed();
+                let mut one = self.test(index, mutant, timeout);
+                one.worker = worker;
+                one.timing.started = started;
+                tested.push((index, one));
+            }
+        };
+        let mut tested: Vec<(usize, Tested)> = thread::scope(|scope| {
+            let workers: Vec<_> = (0..self.config.concurrency.clamp(1, mutants.len()))
+                .map(|worker| scope.spawn(move || work(worker)))
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().expect("a worker does not panic"))
+                .collect()
+        });
+        tested.sort_by_key(|(index, _)| *index);
+        tested.into_iter().map(|(_, tested)| tested).collect()
+    }
+
+    fn test(&self, index: usize, mutant: &Mutant, timeout: Duration) -> Tested {
+        let role = format!("m{}", index + 1);
+        let (timing, judged) = self.trial(&role, &mutant.file, &mutant.mutated(), timeout);
+        let (outcome, killed_by) = match judged {
+            Ok(Judged { outcome, output }) => {
+                let killed_by = match outcome {
+                    Outcome::Killed => failed_tests(&output),
+                    _ => Vec::new(),
+                };
+                (outcome, killed_by)
+            }
+            Err(error) => (Outcome::Error(format!("{error:#}")), Vec::new()),
+        };
+        let note = match &outcome {
+            Outcome::Error(why) => why.clone(),
+            _ => format!("({})", steps(&timing)),
+        };
+        // One call, so that lines of forks that end together stay whole.
+        println!("{role:>4}  {:<8}  {mutant}  {note}", outcome.label());
+        Tested {
+            mutant: mutant.clone(),
+            outcome,
+            killed_by,
+            worker: 0,
+            timing,
+        }
+    }
+
+    /// Forks the VM, puts `text` in `file`, builds, tests, and removes the fork,
+    /// whatever happened before: a failure, a timeout or a panic.
+    fn trial(
+        &self,
+        role: &str,
+        file: &str,
+        text: &str,
+        timeout: Duration,
+    ) -> (Timing, Result<Judged>) {
+        let name = resource_name(&self.config.run, role);
+        let mut timing = Timing::default();
+        let mut forked = None;
+        let started = Instant::now();
+        let judged = panic::catch_unwind(AssertUnwindSafe(|| {
+            let disk = self.vx.copy_disk(&name, &self.disk)?;
+            let machine = &*forked.insert(self.vx.fork_machine(&Fork {
+                name: &name,
+                point: &self.point,
+                disk: &disk,
+                network: &self.network,
+            })?);
+            timing.fork = Some(started.elapsed());
+            self.judge(machine, file, text, timeout, &mut timing)
+        }))
+        .unwrap_or_else(|panic| Err(anyhow!("mutfork panicked: {}", said(&*panic))));
+
+        let removing = Instant::now();
+        let removed = match &forked {
+            Some(machine) => self.vx.remove(Kind::Machine, machine),
+            // The disk may be there, and even the machine: a call that failed
+            // or took too long may have made it all the same.
+            None => remove_named(self.vx, |found| found == name).map(|_| ()),
+        };
+        if let Err(error) = removed {
+            eprintln!("warning: {name} is still there, and is tried again at the end: {error:#}");
+        }
+        timing.cleanup = removing.elapsed();
+        timing.total = started.elapsed();
+        (timing, judged)
+    }
+
+    fn judge(
+        &self,
+        machine: &str,
+        file: &str,
+        text: &str,
+        timeout: Duration,
+        timing: &mut Timing,
+    ) -> Result<Judged> {
+        let exec = |command, timeout| {
+            self.vx.exec(&Exec {
+                machine,
+                cwd: WORKDIR,
+                command,
+                timeout,
+            })
+        };
+        let started = Instant::now();
+        let path = format!("{WORKDIR}/{file}");
+        self.vx.write_file(machine, &path, text.as_bytes())?;
+        let built = exec(&self.config.build, BUILD_LIMIT)?;
+        timing.build = Some(started.elapsed());
+        match built.exit {
+            Exit::Code(0) => {}
+            Exit::Code(_) => {
+                return Ok(Judged {
+                    outcome: Outcome::Unviable,
+                    output: built.output,
+                });
+            }
+            Exit::TimedOut => bail!("the build did not end in {} s", BUILD_LIMIT.as_secs()),
+        }
+        let started = Instant::now();
+        let tested = exec(&self.config.test, timeout)?;
+        timing.test = Some(started.elapsed());
+        Ok(Judged {
+            outcome: match tested.exit {
+                Exit::Code(0) => Outcome::Survived,
+                Exit::Code(_) => Outcome::Killed,
+                Exit::TimedOut => Outcome::TimedOut,
+            },
+            output: tested.output,
+        })
+    }
+}
+
+/// The steps a fork went through and how long each took, in one line.
+fn steps(timing: &Timing) -> String {
+    let steps = [
+        ("fork", timing.fork),
+        ("build", timing.build),
+        ("tests", timing.test),
+        ("all", Some(timing.total)),
+    ];
+    let shown = steps
+        .iter()
+        .filter_map(|(step, took)| Some(format!("{step} {}", human((*took)?))));
+    shown.collect::<Vec<_>>().join(", ")
+}
+
+/// The tests that `cargo test` says failed.
+fn failed_tests(output: &str) -> Vec<String> {
+    let failed = |line: &str| {
+        let name = line.strip_prefix("test ")?.strip_suffix(" ... FAILED")?;
+        Some(name.to_owned())
+    };
+    output.lines().filter_map(failed).collect()
+}
+
+/// What a panic said.
+fn said(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<&str>().copied();
+    text.or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("it did not say why")
+}
+
+/// The last lines of what a command said, which is where it says what went wrong.
+fn tail(output: &str) -> String {
+    let lines: Vec<&str> = output.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(40)..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failed_tests;
+
+    #[test]
+    fn failed_tests_are_named_and_passed_ones_are_not() {
+        let output = "running 3 tests\ntest adds ... ok\ntest pays::twice ... FAILED\n\
+                      test canary ... FAILED\n\nfailures:\n    pays::twice\n\n\
+                      test result: FAILED. 1 passed; 2 failed\n";
+        assert_eq!(failed_tests(output), ["pays::twice", "canary"]);
+        assert_eq!(failed_tests("error: no such command"), [""; 0]);
+    }
+}

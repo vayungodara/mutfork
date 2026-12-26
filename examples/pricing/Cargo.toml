@@ -1,0 +1,8 @@
+[package]
+name = "pricing"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace, so it builds the same here and alone in a VM.
+[workspace]

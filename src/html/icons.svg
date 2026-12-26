@@ -1,0 +1,7 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="killed" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3 7 10.5l4.2-4.8"/></symbol>
+<symbol id="timeout" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path d="M8 4.4V8l2.4 1.8"/></symbol>
+<symbol id="survived" viewBox="0 0 16 16"><path class="body" d="M8 1.2 15.2 14H.8Z"/><path d="M8 6v3.6M8 11.7v.1"/></symbol>
+<symbol id="unviable" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path d="M5 8h6"/></symbol>
+<symbol id="error" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3"/><path d="m5.4 5.4 5.2 5.2m0-5.2-5.2 5.2"/></symbol>
+</svg>

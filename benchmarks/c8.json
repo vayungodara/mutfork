@@ -1,0 +1,438 @@
+{
+  "control": {
+    "build_ms": 1658.1,
+    "cleanup_ms": 201.9,
+    "fork_ms": 127.9,
+    "started_ms": 0.0,
+    "test_ms": 260.1,
+    "total_ms": 2248.0
+  },
+  "fork_latency": {
+    "count": 15,
+    "max_ms": 533.3,
+    "mean_ms": 322.5,
+    "p50_ms": 339.7,
+    "p95_ms": 467.6
+  },
+  "mutants": [
+    {
+      "column": 13,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_transfer_moves_money_and_the_payer_pays_the_fee",
+        "fees_are_a_share_with_a_floor"
+      ],
+      "line": 31,
+      "original": "*",
+      "outcome": "killed",
+      "replacement": "/",
+      "timing": {
+        "build_ms": 8152.8,
+        "cleanup_ms": 241.2,
+        "fork_ms": 283.9,
+        "started_ms": 0.1,
+        "test_ms": 1725.1,
+        "total_ms": 10402.9
+      },
+      "worker": 0
+    },
+    {
+      "column": 24,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_batch_pays_all_that_waits_and_keeps_the_books_balanced",
+        "an_id_moves_money_once",
+        "an_overdraft_is_used_and_not_passed",
+        "fees_are_a_share_with_a_floor",
+        "a_transfer_moves_money_and_the_payer_pays_the_fee"
+      ],
+      "line": 31,
+      "original": "/",
+      "outcome": "killed",
+      "replacement": "*",
+      "timing": {
+        "build_ms": 8087.7,
+        "cleanup_ms": 339.8,
+        "fork_ms": 189.7,
+        "started_ms": 0.1,
+        "test_ms": 2228.6,
+        "total_ms": 10845.8
+      },
+      "worker": 2
+    },
+    {
+      "column": 31,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 35,
+      "original": "+",
+      "outcome": "unviable",
+      "replacement": "-",
+      "timing": {
+        "build_ms": 4050.4,
+        "cleanup_ms": 327.6,
+        "fork_ms": 350.2,
+        "started_ms": 0.2,
+        "test_ms": null,
+        "total_ms": 4728.2
+      },
+      "worker": 1
+    },
+    {
+      "column": 19,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 81,
+      "original": "<=",
+      "outcome": "survived",
+      "replacement": "<",
+      "timing": {
+        "build_ms": 7873.8,
+        "cleanup_ms": 400.1,
+        "fork_ms": 428.9,
+        "started_ms": 0.2,
+        "test_ms": 2309.5,
+        "total_ms": 11012.4
+      },
+      "worker": 3
+    },
+    {
+      "column": 24,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "senseless_transfers_change_nothing"
+      ],
+      "line": 81,
+      "original": "||",
+      "outcome": "killed",
+      "replacement": "&&",
+      "timing": {
+        "build_ms": 8238.2,
+        "cleanup_ms": 523.8,
+        "fork_ms": 151.9,
+        "started_ms": 0.2,
+        "test_ms": 2225.5,
+        "total_ms": 11139.4
+      },
+      "worker": 4
+    },
+    {
+      "column": 32,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "an_id_moves_money_once",
+        "a_transfer_moves_money_and_the_payer_pays_the_fee",
+        "an_overdraft_is_used_and_not_passed",
+        "senseless_transfers_change_nothing"
+      ],
+      "line": 81,
+      "original": "==",
+      "outcome": "killed",
+      "replacement": "!=",
+      "timing": {
+        "build_ms": 7951.9,
+        "cleanup_ms": 345.6,
+        "fork_ms": 339.7,
+        "started_ms": 1.2,
+        "test_ms": 2289.0,
+        "total_ms": 10926.2
+      },
+      "worker": 5
+    },
+    {
+      "column": 12,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_transfer_moves_money_and_the_payer_pays_the_fee",
+        "an_id_moves_money_once",
+        "an_overdraft_is_used_and_not_passed"
+      ],
+      "line": 84,
+      "original": "!",
+      "outcome": "killed",
+      "replacement": "",
+      "timing": {
+        "build_ms": 8200.7,
+        "cleanup_ms": 384.7,
+        "fork_ms": 439.4,
+        "started_ms": 2.9,
+        "test_ms": 1949.1,
+        "total_ms": 10973.9
+      },
+      "worker": 7
+    },
+    {
+      "column": 28,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_transfer_moves_money_and_the_payer_pays_the_fee"
+      ],
+      "line": 87,
+      "original": "+",
+      "outcome": "killed",
+      "replacement": "-",
+      "timing": {
+        "build_ms": 7742.7,
+        "cleanup_ms": 291.3,
+        "fork_ms": 533.3,
+        "started_ms": 3.5,
+        "test_ms": 2104.6,
+        "total_ms": 10671.9
+      },
+      "worker": 6
+    },
+    {
+      "column": 45,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "an_overdraft_is_used_and_not_passed"
+      ],
+      "line": 88,
+      "original": "+",
+      "outcome": "killed",
+      "replacement": "-",
+      "timing": {
+        "build_ms": 5539.9,
+        "cleanup_ms": 326.1,
+        "fork_ms": 351.1,
+        "started_ms": 4728.4,
+        "test_ms": 492.3,
+        "total_ms": 6709.4
+      },
+      "worker": 1
+    },
+    {
+      "column": 22,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 89,
+      "original": "<",
+      "outcome": "survived",
+      "replacement": "<=",
+      "timing": {
+        "build_ms": 4993.9,
+        "cleanup_ms": 275.2,
+        "fork_ms": 224.0,
+        "started_ms": 10403.1,
+        "test_ms": 1816.4,
+        "total_ms": 7309.6
+      },
+      "worker": 0
+    },
+    {
+      "column": 17,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "the_sixth_transfer_in_a_minute_is_too_many"
+      ],
+      "line": 102,
+      "original": "<=",
+      "outcome": "killed",
+      "replacement": "<",
+      "timing": {
+        "build_ms": 5206.9,
+        "cleanup_ms": 231.0,
+        "fork_ms": 210.5,
+        "started_ms": 10675.4,
+        "test_ms": 1333.9,
+        "total_ms": 6982.4
+      },
+      "worker": 6
+    },
+    {
+      "column": 60,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 108,
+      "original": ">",
+      "outcome": "timeout",
+      "replacement": ">=",
+      "timing": {
+        "build_ms": 6280.4,
+        "cleanup_ms": 245.9,
+        "fork_ms": 376.4,
+        "started_ms": 10846.0,
+        "test_ms": 5009.8,
+        "total_ms": 11912.5
+      },
+      "worker": 2
+    },
+    {
+      "column": 35,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 115,
+      "original": "/",
+      "outcome": "survived",
+      "replacement": "*",
+      "timing": {
+        "build_ms": 5854.0,
+        "cleanup_ms": 305.3,
+        "fork_ms": 436.8,
+        "started_ms": 10927.5,
+        "test_ms": 410.9,
+        "total_ms": 7006.9
+      },
+      "worker": 5
+    },
+    {
+      "column": 39,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_batch_pays_all_that_waits_and_keeps_the_books_balanced"
+      ],
+      "line": 117,
+      "original": "-",
+      "outcome": "killed",
+      "replacement": "+",
+      "timing": {
+        "build_ms": 5626.6,
+        "cleanup_ms": 271.0,
+        "fork_ms": 237.9,
+        "started_ms": 10976.9,
+        "test_ms": 755.8,
+        "total_ms": 6891.3
+      },
+      "worker": 7
+    },
+    {
+      "column": 21,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_batch_pays_all_that_waits_and_keeps_the_books_balanced"
+      ],
+      "line": 119,
+      "original": "+=",
+      "outcome": "killed",
+      "replacement": "-=",
+      "timing": {
+        "build_ms": 6122.3,
+        "cleanup_ms": 327.4,
+        "fork_ms": 284.2,
+        "started_ms": 11012.7,
+        "test_ms": 229.4,
+        "total_ms": 6963.2
+      },
+      "worker": 3
+    }
+  ],
+  "mutfork": "0.1.0",
+  "prepare": {
+    "boot_ms": 32649.0,
+    "build_ms": 2534.3,
+    "capture_ms": 1711.0,
+    "setup_ms": 6819.9
+  },
+  "run": {
+    "build": "cargo test --offline --no-run",
+    "concurrency": 8,
+    "cpus": 2,
+    "id": "6b304867x5db6",
+    "image": "docker.io/library/rust:1-slim",
+    "memory": "2G",
+    "project": "stateful-ledger",
+    "setup": "sh setup.sh",
+    "started_unix": 1798326375,
+    "test": "cargo test --offline",
+    "timeout_ms": 5000.0
+  },
+  "schema": 1,
+  "summary": {
+    "error": 0,
+    "killed": 10,
+    "leaked": 0,
+    "mutants": 15,
+    "score": 0.7857142857142857,
+    "survived": 3,
+    "timeout": 1,
+    "unviable": 1
+  },
+  "survivors": [
+    {
+      "column": 19,
+      "diff": {
+        "after": [
+          "            return Ok(Transfer::Invalid);",
+          "        }",
+          "        if !self.claim(id)? {"
+        ],
+        "before": [
+          "        to: &str,",
+          "        amount: i64,",
+          "    ) -> io::Result<Transfer> {"
+        ],
+        "first_line": 78,
+        "mutated": "        if amount < 0 || from == to {",
+        "original": "        if amount <= 0 || from == to {"
+      },
+      "file": "src/lib.rs",
+      "line": 81,
+      "original": "<=",
+      "replacement": "<"
+    },
+    {
+      "column": 22,
+      "diff": {
+        "after": [
+          "            return Ok(Transfer::Refused);",
+          "        }",
+          "        self.post(from, -total)?;"
+        ],
+        "before": [
+          "        }",
+          "        let total = amount + fee(amount);",
+          "        let available = self.balance(from)? + self.overdraft(from)?;"
+        ],
+        "first_line": 86,
+        "mutated": "        if available <= total {",
+        "original": "        if available < total {"
+      },
+      "file": "src/lib.rs",
+      "line": 89,
+      "original": "<",
+      "replacement": "<="
+    },
+    {
+      "column": 35,
+      "diff": {
+        "after": [
+          "            self.post(\"clearing\", -amount)?;",
+          "            self.post(account, amount - fee)?;",
+          "            self.post(\"fees\", fee)?;"
+        ],
+        "before": [
+          "                continue;",
+          "            };",
+          "            let (account, amount) = resp::entry(&payout)?;"
+        ],
+        "first_line": 112,
+        "mutated": "            let fee = fee(amount) * 2;",
+        "original": "            let fee = fee(amount) / 2;"
+      },
+      "file": "src/lib.rs",
+      "line": 115,
+      "original": "/",
+      "replacement": "*"
+    }
+  ],
+  "timing": {
+    "sequential_ms": 134476.2,
+    "speedup": 5.91,
+    "wall_ms": 22758.7
+  }
+}

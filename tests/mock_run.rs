@@ -1,0 +1,302 @@
+//! Whole runs against the in-memory cluster.
+
+use std::collections::BTreeSet;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{Result, bail};
+use mutfork::mock::{Call, Files, MockVirtax};
+use mutfork::report::{Outcome, Report};
+use mutfork::runner::{self, Config};
+use mutfork::virtax::{ExecOutput, Exit, Kind, Virtax};
+
+const TARGET: &str = "/work/src/lib.rs";
+
+fn pricing() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/pricing"))
+}
+
+fn config(concurrency: usize) -> Config {
+    Config {
+        run: "r1".to_owned(),
+        image: "rust".to_owned(),
+        cpus: 1,
+        memory: "1G".to_owned(),
+        setup: "setup".to_owned(),
+        build: "build".to_owned(),
+        test: "test".to_owned(),
+        timeout: None,
+        concurrency,
+    }
+}
+
+fn ended(exit: Exit) -> Result<ExecOutput> {
+    Ok(ExecOutput {
+        exit,
+        output: "said so".to_owned(),
+    })
+}
+
+/// Judges the example as cargo would, by the text of its source.
+fn cargo(files: &Files, command: &str) -> Result<ExecOutput> {
+    let source = String::from_utf8_lossy(&files[TARGET]);
+    let has = |text: &str| source.contains(text);
+    match command {
+        "build" if has("to_owned() - name") || has("- if fragile") => ended(Exit::Code(101)),
+        "test" if has("while items >= 0") => ended(Exit::TimedOut),
+        "test" if has("subtotal > FREE_SHIPPING") || has("boxes != 1") => ended(Exit::Code(0)),
+        "test" if has("sum -= price") => bail!("the cluster went away"),
+        "test" if source != include_str!("../examples/pricing/src/lib.rs") => {
+            ended(Exit::Code(101))
+        }
+        _ => ended(Exit::Code(0)),
+    }
+}
+
+fn assert_nothing_left(vx: &MockVirtax) {
+    for kind in Kind::TEARDOWN {
+        assert_eq!(vx.list(kind).expect("the mock lists"), [], "{kind:?}");
+    }
+}
+
+fn mutants_with(report: &Report, outcome: &Outcome) -> Vec<String> {
+    let tested = report.tested.iter();
+    tested
+        .filter(|tested| tested.outcome == *outcome)
+        .map(|tested| tested.mutant.to_string())
+        .collect()
+}
+
+#[test]
+fn classifies_every_mutant_and_leaves_nothing_behind() {
+    let vx = MockVirtax::new(cargo);
+    let report = runner::run(&vx, pricing(), &config(4)).expect("the run finishes");
+
+    assert_eq!(
+        mutants_with(&report, &Outcome::Survived),
+        [
+            "src/lib.rs:19:17 replace `>=` with `>`",
+            "src/lib.rs:37:25 replace `==` with `!=`",
+        ]
+    );
+    assert_eq!(
+        mutants_with(&report, &Outcome::TimedOut),
+        ["src/lib.rs:28:17 replace `>` with `>=`"]
+    );
+    assert_eq!(report.count(&Outcome::Unviable), 2);
+    assert_eq!(report.errors(), 1);
+    assert_eq!(report.count(&Outcome::Killed), 4);
+    assert_eq!(report.tested.len(), 10);
+    // Unviable mutants and errors say nothing about the tests: (4 + 1) of 7.
+    assert_eq!(report.score(), Some(5.0 / 7.0));
+    assert_eq!(report.leaked, Some(0));
+    assert!(!report.is_clean(), "one mutant could not be tried");
+
+    assert_eq!(vx.captures(), 1, "the source is captured once");
+    assert_eq!(vx.forks(), 11, "one fork each, and the control");
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn every_fork_has_one_mutation_and_none_of_the_others() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let vx = {
+        let seen = Arc::clone(&seen);
+        MockVirtax::new(move |files, command| {
+            if command == "test" {
+                let source = String::from_utf8(files[TARGET].clone())?;
+                seen.lock().expect("lock poisoned").push(source);
+            }
+            ended(Exit::Code(0))
+        })
+    };
+    let report = runner::run(&vx, pricing(), &config(3)).expect("the run finishes");
+
+    let seen = seen.lock().expect("lock poisoned");
+    let seen: BTreeSet<&str> = seen.iter().map(String::as_str).collect();
+    let mut expected: BTreeSet<String> = report
+        .tested
+        .iter()
+        .map(|tested| tested.mutant.mutated())
+        .collect();
+    expected.insert(report.tested[0].mutant.source().to_owned());
+    assert_eq!(seen, expected.iter().map(String::as_str).collect());
+    assert_eq!(report.score(), Some(0.0));
+}
+
+#[test]
+fn tests_that_fail_without_a_mutation_stop_the_run() {
+    let vx =
+        MockVirtax::new(|_, command| ended(Exit::Code(if command == "test" { 101 } else { 0 })));
+    let error = runner::run(&vx, pricing(), &config(2)).expect_err("there is no baseline");
+    let error = format!("{error:#}");
+    assert!(error.contains("without a mutation"), "{error}");
+    assert!(error.contains("said so"), "{error}");
+    assert_eq!(vx.forks(), 1, "no mutant was tried");
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn a_failed_build_stops_the_run_before_the_capture() {
+    let vx =
+        MockVirtax::new(|_, command| ended(Exit::Code(if command == "build" { 1 } else { 0 })));
+    let error = runner::run(&vx, pricing(), &config(1)).expect_err("nothing was built");
+    assert!(format!("{error:#}").contains("the build failed in the source VM"));
+    assert_eq!(vx.captures(), 0);
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn clean_removes_one_run_or_all_and_nothing_else() {
+    let vx = MockVirtax::new(cargo);
+    for name in ["mutfork-a-net", "mutfork-ab-net", "somebody-elses"] {
+        vx.create_network(name).expect("the mock makes networks");
+    }
+    let left = || -> Vec<String> {
+        let networks = vx.list(Kind::Network).expect("the mock lists");
+        networks.into_iter().map(|network| network.name).collect()
+    };
+    runner::clean(&vx, Some("a")).expect("one run is removed");
+    assert_eq!(left(), ["mutfork-ab-net", "somebody-elses"]);
+    runner::clean(&vx, None).expect("every run is removed");
+    assert_eq!(left(), ["somebody-elses"]);
+}
+
+/// A guest whose tests take a while and always pass.
+fn slow(_: &Files, command: &str) -> Result<ExecOutput> {
+    if command == "test" {
+        thread::sleep(Duration::from_millis(40));
+    }
+    ended(Exit::Code(0))
+}
+
+#[test]
+fn as_many_forks_run_at_once_as_asked_and_never_more() {
+    for (concurrency, expected) in [(1, 1), (3, 3), (99, 10)] {
+        let now = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let vx = {
+            let (now, most) = (Arc::clone(&now), Arc::clone(&most));
+            MockVirtax::new(move |files, command| {
+                most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                let ran = slow(files, command);
+                now.fetch_sub(1, Ordering::SeqCst);
+                ran
+            })
+        };
+        let report = runner::run(&vx, pricing(), &config(concurrency)).expect("the run finishes");
+        assert_eq!(most.load(Ordering::SeqCst), expected);
+        let workers: BTreeSet<usize> = report.tested.iter().map(|one| one.worker).collect();
+        assert_eq!(workers, (0..expected).collect());
+        assert_eq!(report.tested.len(), 10, "each mutant is tried once");
+    }
+}
+
+#[test]
+fn times_add_up_and_forks_side_by_side_beat_the_clock() {
+    let run = |concurrency| {
+        let vx = MockVirtax::new(slow);
+        runner::run(&vx, pricing(), &config(concurrency)).expect("the run finishes")
+    };
+    let (one, five) = (run(1), run(5));
+    for report in [&one, &five] {
+        assert!(report.sequential() >= Duration::from_millis(10 * 40));
+        for tested in &report.tested {
+            let timing = &tested.timing;
+            let steps = [timing.fork, timing.build, timing.test, Some(timing.cleanup)];
+            let steps: Duration = steps.into_iter().flatten().sum();
+            assert!(timing.test >= Some(Duration::from_millis(40)));
+            assert!(steps <= timing.total, "{timing:?}");
+            assert!(timing.started + timing.total <= report.wall, "{timing:?}");
+        }
+    }
+    // One worker is never ahead of the clock; five are, by up to five times.
+    assert!(one.speedup() <= 1.0, "{}", one.speedup());
+    assert!(
+        five.speedup() > 2.0 && five.speedup() <= 5.0,
+        "{}",
+        five.speedup()
+    );
+    assert!(five.wall < one.wall);
+}
+
+#[test]
+fn a_fork_that_fails_or_panics_half_way_is_an_error_and_is_removed() {
+    // The machine of m2 exists although the call failed. The copy for m3 does
+    // not. Asking for m4 finds a bug in mutfork itself.
+    let vx = MockVirtax::new(cargo).with_fault(|call, name| match (call, name) {
+        (Call::ForkMachine, "mutfork-r1-m2") => bail!("no answer within 120 s"),
+        (Call::CopyDisk, "mutfork-r1-m3") => bail!("no room"),
+        (Call::ForkMachine, "mutfork-r1-m4") => panic!("a bug"),
+        _ => Ok(()),
+    });
+    let report = runner::run(&vx, pricing(), &config(4)).expect("the others are tried");
+
+    let why = |index: usize| match &report.tested[index].outcome {
+        Outcome::Error(why) => why.clone(),
+        other => panic!("m{} is {other:?}", index + 1),
+    };
+    assert_eq!(why(1), "no answer within 120 s");
+    assert_eq!(why(2), "no room");
+    assert_eq!(why(3), "mutfork panicked: a bug");
+    assert_eq!(report.tested[1].timing.fork, None, "it never answered");
+    assert_eq!(report.errors(), 3 + 1, "and the one the example has");
+    assert_eq!(report.tested.len(), 10);
+    assert_eq!(report.leaked, Some(0));
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn a_guest_that_panics_in_a_test_loses_its_fork_only() {
+    let vx = MockVirtax::new(|files, command| {
+        let source = String::from_utf8_lossy(&files[TARGET]);
+        assert!(!source.contains("sum -= price"), "the guest is broken");
+        cargo(files, command)
+    });
+    let report = runner::run(&vx, pricing(), &config(2)).expect("the others are tried");
+    assert_eq!(report.errors(), 1);
+    assert_eq!(report.count(&Outcome::Killed), 4);
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn a_panic_before_the_first_mutant_goes_on_once_the_cluster_is_clean() {
+    let vx = MockVirtax::new(|_, _| panic!("a bug in the setup"));
+    let run = || runner::run(&vx, pricing(), &config(2));
+    let panic = panic::catch_unwind(AssertUnwindSafe(run)).expect_err("it is not hidden");
+    assert_eq!(panic.downcast_ref(), Some(&"a bug in the setup"));
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn what_could_not_be_removed_at_first_is_removed_at_the_end() {
+    let refusals = AtomicUsize::new(0);
+    let vx = MockVirtax::new(cargo).with_fault(move |call, name| {
+        let ours = call == Call::Remove && name == "mutfork-r1-m1";
+        if ours && refusals.fetch_add(1, Ordering::SeqCst) < 2 {
+            bail!("the cluster elects a leader");
+        }
+        Ok(())
+    });
+    let report = runner::run(&vx, pricing(), &config(2)).expect("the run finishes");
+    assert_eq!(report.leaked, Some(0));
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn what_stays_for_good_is_counted() {
+    let vx = MockVirtax::new(cargo).with_fault(|call, name| {
+        if call == Call::Remove && name == "mutfork-r1-m1" {
+            bail!("it is stuck");
+        }
+        Ok(())
+    });
+    let report = runner::run(&vx, pricing(), &config(2)).expect("the run finishes");
+    // The machine, its disk, and the network it is on.
+    assert_eq!(report.leaked, Some(3));
+    assert!(!report.is_clean());
+}

@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mutfork: mutation testing on live VM forks</title>
+<meta name="description" content="mutfork tests every mutant of a Rust project in its own live fork of one running Virtax VM, with the database already running and full.">
+<meta property="og:title" content="mutfork: mutation testing on live VM forks">
+<meta property="og:description" content="Every mutant of a Rust project gets its own live fork of one running VM, with the database already running and full.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://vayungodara.github.io/mutfork/">
+<meta property="og:image" content="https://vayungodara.github.io/mutfork/c4-kpi.png">
+<link rel="canonical" href="https://vayungodara.github.io/mutfork/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 8h5M6 8l3-5h6M6 8h9M6 8l3 5h6' fill='none' stroke='%23257de0' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+/* The colours, type and parts are those of mutfork's own HTML report, src/html/report.css. */
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9f9f9, #0b0b0b);
+  --surface: light-dark(#ffffff, #191919);
+  --ink: light-dark(#191919, #efefef);
+  --quiet: light-dark(#5f5f5f, #a3a3a3);
+  --line: light-dark(#e7e7e7, #303030);
+  --base: light-dark(#c2c2c2, #474747);
+  --fork: light-dark(#257de0, #338ced);
+  --build: light-dark(#f47230, #e76624);
+  --test: light-dark(#00b894, #00a888);
+  --cleanup: light-dark(#f2a600, #d28e05);
+  --gone: light-dark(#fdeceb, #3a1d1d);
+  --gone-mark: light-dark(#f7bcba, #7c2c2c);
+  --new: light-dark(#e6f6e8, #15301a);
+  --new-mark: light-dark(#a5dfac, #1f6a2c);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+::selection { background: var(--fork); color: #fff; }
+:focus-visible { outline: 2px solid var(--fork); outline-offset: 2px; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  scrollbar-color: var(--base) transparent;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 40px 24px 64px; }
+h1 { margin: 0; font-size: 40px; line-height: 1.1; letter-spacing: -0.03em; }
+h2 { margin: 0 0 6px; font-size: 22px; line-height: 1.3; letter-spacing: -0.015em; text-wrap: balance; }
+p { max-width: 72ch; margin: 0 0 16px; color: var(--quiet); }
+p b, p strong { color: var(--ink); }
+a { color: inherit; text-decoration-color: var(--base); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; }
+code { font-family: var(--mono); font-size: 0.92em; }
+:is(p, li, dd, a) > code { white-space: nowrap; }
+section { margin-top: 64px; }
+.scroll { overflow-x: auto; }
+
+header p { max-width: 62ch; margin: 8px 0 0; font-size: 17px; }
+nav { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+nav a { padding: 9px 16px; border: 1px solid var(--base); border-radius: 8px; background: var(--surface); font-weight: 600; text-decoration: none; white-space: nowrap; }
+nav a:hover { border-color: var(--ink); }
+nav a:first-child { border-color: var(--ink); background: var(--ink); color: var(--page); }
+nav a:first-child:hover { background: var(--quiet); border-color: var(--quiet); }
+
+figure { margin: 28px 0 0; }
+video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+figcaption { max-width: 90ch; margin-top: 10px; font-size: 13px; color: var(--quiet); }
+
+.figures {
+  display: grid;
+  grid-template-columns: 1.35fr repeat(4, 1fr);
+  margin: 32px 0 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.figures div { padding: 18px 20px; border-left: 1px solid var(--line); }
+.figures div:first-child { border-left: 0; }
+.figures dt, .figures dd { margin: 0; font-size: 13px; color: var(--quiet); }
+.figures dt + dd { margin: 2px 0 4px; font-size: 26px; font-weight: 600; line-height: 1.25; letter-spacing: -0.02em; color: var(--ink); }
+.figures div:first-child dt + dd { font-size: 48px; line-height: 1.05; }
+
+.how { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 56px; }
+.how h2 { grid-column: 1 / -1; }
+.how ol { margin: 0; padding-left: 22px; color: var(--quiet); }
+.how li { margin-bottom: 8px; padding-left: 4px; }
+.how li::marker { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--quiet); }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.key { width: 12px; height: 12px; border-radius: 3px; }
+.run { margin-top: 20px; }
+.run p { margin: 0 0 6px; font-size: 14px; }
+.run p code { color: var(--ink); font-weight: 600; }
+.run p b { margin: 0 6px; font-size: 17px; }
+.lane { position: relative; height: 16px; margin-bottom: 4px; }
+.lane span { position: absolute; top: 0; bottom: 0; display: flex; padding-right: 2px; }
+.lane span:hover { filter: brightness(1.12); }
+.lane i { flex-basis: 0; min-width: 0; }
+.lane i:first-child { border-radius: 3px 0 0 3px; }
+.lane i:last-child { border-radius: 0 3px 3px 0; }
+.fork { background: var(--fork); }
+.build { background: var(--build); }
+.test { background: var(--test); }
+.cleanup { background: var(--cleanup); }
+.axis { position: relative; height: 24px; margin-top: 10px; border-top: 1px solid var(--base); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--quiet); }
+.axis span { position: absolute; top: 4px; transform: translateX(-50%); white-space: nowrap; }
+.axis span:first-child { transform: none; }
+
+.compare { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 32px 56px; margin-top: 36px; }
+.compare table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.compare th, .compare td { padding: 8px 0 8px 20px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.compare thead tr > * { border-color: var(--base); font-weight: 600; }
+.compare tr > :first-child { padding-left: 0; text-align: left; color: var(--quiet); }
+.compare .lead > * { color: var(--ink); font-weight: 600; }
+.compare p { font-size: 14px; }
+.compare p:last-child { margin-bottom: 0; }
+
+article { margin-top: 16px; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+h3 { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 0; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 14px; font-weight: 500; }
+h3 b { margin-right: 12px; }
+.diff { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.65; }
+.diff td { padding: 0 8px; font-family: var(--mono); color: var(--quiet); }
+.diff td:first-child { width: 1%; padding-left: 14px; text-align: right; font-variant-numeric: tabular-nums; user-select: none; }
+.diff td:nth-child(2) { width: 1%; user-select: none; }
+.diff td:last-child { padding-right: 14px; white-space: pre; color: var(--ink); }
+.diff td code { font-size: inherit; }
+.diff .gone { background: var(--gone); }
+.diff .new { background: var(--new); }
+.diff .gone td, .diff .new td { color: var(--ink); }
+.diff mark { padding: 1px 0; border-radius: 3px; color: inherit; background: var(--gone-mark); }
+.diff .new mark { background: var(--new-mark); }
+article + p { margin-top: 16px; }
+
+pre { margin: 0; padding: 14px; overflow-x: auto; font-size: 13px; line-height: 1.65; }
+pre code { font-size: inherit; }
+button { flex: none; padding: 4px 10px; font: inherit; font-size: 13px; color: var(--quiet); background: none; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+button:hover { color: var(--ink); border-color: var(--base); }
+
+footer { margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--line); font-size: 13px; }
+footer p { margin: 0; }
+
+#tip { position: fixed; z-index: 1; padding: 6px 10px; border-radius: 6px; font-size: 13px; line-height: 1.45; white-space: pre; pointer-events: none; color: var(--page); background: var(--ink); }
+
+@media (max-width: 900px) {
+  .figures { grid-template-columns: 1fr 1fr; }
+  .figures div { border-top: 1px solid var(--line); }
+  .figures div:nth-child(even) { border-left: 0; }
+  .figures div:first-child { grid-column: 1 / -1; border-top: 0; }
+  .how, .compare { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  main { padding: 24px 16px 48px; }
+  section { margin-top: 52px; }
+  h1 { font-size: 34px; }
+  header p { font-size: 16px; }
+  nav a { flex: 1; padding-inline: 10px; text-align: center; }
+  .figures div { padding: 14px; }
+  .compare table { font-size: 13px; }
+  .compare th, .compare td { padding-left: 10px; }
+  .compare tr > :first-child { white-space: normal; }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>mutfork</h1>
+<p>Tests every mutant of a Rust project in its own live fork of one running <a href="https://docs.virtax.dev">Virtax</a> VM, with the database already running and full.</p>
+<nav aria-label="Project">
+<a href="reports/c4.html">Open the <code>-j 4</code> report</a>
+<a href="https://github.com/vayungodara/mutfork">Source on GitHub</a>
+</nav>
+</header>
+
+<figure>
+<video controls playsinline preload="metadata" poster="c4-kpi.png" src="mutfork-demo.mp4" aria-label="Narrated demo of a mutfork run"><a href="mutfork-demo.mp4">Download the demo</a></video>
+<figcaption>44 seconds, narrated. The terminal output, numbers and reports are from the real runs. The waits before the first mutant are shortened, and the mutant phase plays at 2.5× speed. The 3.67× in the report adds up the mutants' own times: <a href="#runs">measured against <code>-j 1</code>, it is 2.17×</a>. <a href="voiceover-script.txt">Read the narration</a></figcaption>
+</figure>
+
+<dl class="figures">
+<div><dt>Speedup at <code>-j 4</code></dt><dd>2.17×</dd><dd>the mutant phase took 18.8 s, against 40.7 s one at a time</dd></div>
+<div><dt>Commands in Redis</dt><dd>282,252</dd><dd>loaded once, before the VM is captured</dd></div>
+<div><dt>Mutation score</dt><dd>78.6%</dd><dd>11 of 14 viable mutants noticed, the same in every run</dd></div>
+<div><dt>Canary failures</dt><dd>0</dd><dd>in the 13 mutants of each run whose tests finished</dd></div>
+<div><dt>Left on the cluster</dt><dd>0</dd><dd>VMs, points, disks and networks</dd></div>
+</dl>
+
+<section class="how">
+<h2>One VM is prepared, and every mutant gets a copy of it</h2>
+<div>
+<p>Mutation testing changes your code in small ways and checks that your tests notice. It runs the whole suite once per change, so a suite that writes to a real Redis or Postgres needs a clean database every time.</p>
+<p>Tools like <code>cargo-mutants</code> give each parallel job its own copy of the source tree, and a database is outside that copy. mutfork copies the whole running machine.</p>
+</div>
+<ol>
+<li>Boot one VM, start Redis, load the data and build the project. This took 41.0 s in the <code>-j 4</code> run.</li>
+<li>Capture the VM while it runs, with its memory, its processes and its disk.</li>
+<li>Fork that point for each mutant. Redis is the same process in every fork, still running and still full.</li>
+<li>Write the changed file, build, test, and remove the fork with its disk.</li>
+</ol>
+</section>
+
+<section id="runs">
+<h2>The same 15 mutants, one, four and eight at a time</h2>
+<p>Every row is a worker and every block is one mutant in its fork, all on one time scale. The three runs were on 26 December 2026, on Virtax 0.1.21 and one host with 8&nbsp;vCPUs and 32&nbsp;GiB. Each VM had 2&nbsp;vCPUs and 2&nbsp;GiB.</p>
+<ul class="legend"><li><i class="key fork"></i> fork</li><li><i class="key build"></i> build</li><li><i class="key test"></i> tests</li><li><i class="key cleanup"></i> removal</li></ul>
+<div role="img" aria-label="Timeline of the mutant phase: 40.7 s at -j 1, 18.8 s at -j 4 and 22.8 s at -j 8. Building takes most of the time in all three.">
+<div class="run"><p><code>-j 1</code> <b>40.7 s</b></p>
+<div class="lane"><span data-tip="Mutant 1, killed: 2.4 s
+fork 135 ms
+build 1.8 s
+tests 229 ms
+removal 240 ms" style="left:0.00%;width:5.79%"><i class="fork" style="flex-grow:0.135"></i><i class="build" style="flex-grow:1.752"></i><i class="test" style="flex-grow:0.229"></i><i class="cleanup" style="flex-grow:0.240"></i></span><span data-tip="Mutant 2, killed: 2.5 s
+fork 146 ms
+build 1.7 s
+tests 306 ms
+removal 265 ms" style="left:5.79%;width:6.04%"><i class="fork" style="flex-grow:0.147"></i><i class="build" style="flex-grow:1.738"></i><i class="test" style="flex-grow:0.307"></i><i class="cleanup" style="flex-grow:0.265"></i></span><span data-tip="Mutant 3, unviable: 1.4 s
+fork 117 ms
+build 1.0 s
+removal 244 ms" style="left:11.83%;width:3.36%"><i class="fork" style="flex-grow:0.117"></i><i class="build" style="flex-grow:1.007"></i><i class="cleanup" style="flex-grow:0.244"></i></span><span data-tip="Mutant 4, survived: 2.5 s
+fork 103 ms
+build 1.9 s
+tests 239 ms
+removal 276 ms" style="left:15.19%;width:6.25%"><i class="fork" style="flex-grow:0.103"></i><i class="build" style="flex-grow:1.926"></i><i class="test" style="flex-grow:0.239"></i><i class="cleanup" style="flex-grow:0.277"></i></span><span data-tip="Mutant 5, killed: 2.5 s
+fork 140 ms
+build 1.9 s
+tests 222 ms
+removal 235 ms" style="left:21.44%;width:6.24%"><i class="fork" style="flex-grow:0.141"></i><i class="build" style="flex-grow:1.941"></i><i class="test" style="flex-grow:0.222"></i><i class="cleanup" style="flex-grow:0.236"></i></span><span data-tip="Mutant 6, killed: 2.4 s
+fork 115 ms
+build 1.8 s
+tests 264 ms
+removal 236 ms" style="left:27.68%;width:5.90%"><i class="fork" style="flex-grow:0.115"></i><i class="build" style="flex-grow:1.786"></i><i class="test" style="flex-grow:0.265"></i><i class="cleanup" style="flex-grow:0.236"></i></span><span data-tip="Mutant 7, killed: 2.4 s
+fork 155 ms
+build 1.8 s
+tests 233 ms
+removal 244 ms" style="left:33.58%;width:5.96%"><i class="fork" style="flex-grow:0.155"></i><i class="build" style="flex-grow:1.794"></i><i class="test" style="flex-grow:0.234"></i><i class="cleanup" style="flex-grow:0.245"></i></span><span data-tip="Mutant 8, killed: 2.4 s
+fork 136 ms
+build 1.8 s
+tests 244 ms
+removal 211 ms" style="left:39.55%;width:5.87%"><i class="fork" style="flex-grow:0.137"></i><i class="build" style="flex-grow:1.797"></i><i class="test" style="flex-grow:0.245"></i><i class="cleanup" style="flex-grow:0.211"></i></span><span data-tip="Mutant 9, killed: 2.6 s
+fork 107 ms
+build 2.0 s
+tests 233 ms
+removal 235 ms" style="left:45.42%;width:6.39%"><i class="fork" style="flex-grow:0.107"></i><i class="build" style="flex-grow:2.023"></i><i class="test" style="flex-grow:0.234"></i><i class="cleanup" style="flex-grow:0.236"></i></span><span data-tip="Mutant 10, survived: 2.4 s
+fork 138 ms
+build 1.8 s
+tests 229 ms
+removal 227 ms" style="left:51.81%;width:5.84%"><i class="fork" style="flex-grow:0.139"></i><i class="build" style="flex-grow:1.783"></i><i class="test" style="flex-grow:0.229"></i><i class="cleanup" style="flex-grow:0.227"></i></span><span data-tip="Mutant 11, killed: 2.5 s
+fork 115 ms
+build 1.9 s
+tests 284 ms
+removal 215 ms" style="left:57.65%;width:6.09%"><i class="fork" style="flex-grow:0.116"></i><i class="build" style="flex-grow:1.865"></i><i class="test" style="flex-grow:0.284"></i><i class="cleanup" style="flex-grow:0.216"></i></span><span data-tip="Mutant 12, timeout: 7.5 s
+fork 120 ms
+build 2.0 s
+tests 5.0 s
+removal 279 ms" style="left:63.74%;width:18.31%"><i class="fork" style="flex-grow:0.121"></i><i class="build" style="flex-grow:2.042"></i><i class="test" style="flex-grow:5.011"></i><i class="cleanup" style="flex-grow:0.280"></i></span><span data-tip="Mutant 13, survived: 2.4 s
+fork 125 ms
+build 1.9 s
+tests 219 ms
+removal 232 ms" style="left:82.05%;width:5.98%"><i class="fork" style="flex-grow:0.125"></i><i class="build" style="flex-grow:1.858"></i><i class="test" style="flex-grow:0.220"></i><i class="cleanup" style="flex-grow:0.233"></i></span><span data-tip="Mutant 14, killed: 2.4 s
+fork 130 ms
+build 1.8 s
+tests 237 ms
+removal 223 ms" style="left:88.04%;width:5.98%"><i class="fork" style="flex-grow:0.130"></i><i class="build" style="flex-grow:1.843"></i><i class="test" style="flex-grow:0.238"></i><i class="cleanup" style="flex-grow:0.223"></i></span><span data-tip="Mutant 15, killed: 2.4 s
+fork 107 ms
+build 1.9 s
+tests 217 ms
+removal 226 ms" style="left:94.02%;width:5.98%"><i class="fork" style="flex-grow:0.107"></i><i class="build" style="flex-grow:1.883"></i><i class="test" style="flex-grow:0.218"></i><i class="cleanup" style="flex-grow:0.226"></i></span></div>
+</div>
+<div class="run"><p><code>-j 4</code> <b>18.8 s</b> 2.17× over <code>-j 1</code></p>
+<div class="lane"><span data-tip="Mutant 1, killed: 4.4 s
+fork 161 ms
+build 3.6 s
+tests 371 ms
+removal 244 ms" style="left:0.00%;width:10.73%"><i class="fork" style="flex-grow:0.162"></i><i class="build" style="flex-grow:3.590"></i><i class="test" style="flex-grow:0.371"></i><i class="cleanup" style="flex-grow:0.244"></i></span><span data-tip="Mutant 6, killed: 4.9 s
+fork 121 ms
+build 4.0 s
+tests 438 ms
+removal 279 ms" style="left:10.73%;width:11.99%"><i class="fork" style="flex-grow:0.121"></i><i class="build" style="flex-grow:4.040"></i><i class="test" style="flex-grow:0.438"></i><i class="cleanup" style="flex-grow:0.280"></i></span><span data-tip="Mutant 10, survived: 4.5 s
+fork 103 ms
+build 3.7 s
+tests 388 ms
+removal 273 ms" style="left:22.72%;width:11.04%"><i class="fork" style="flex-grow:0.104"></i><i class="build" style="flex-grow:3.729"></i><i class="test" style="flex-grow:0.389"></i><i class="cleanup" style="flex-grow:0.274"></i></span><span data-tip="Mutant 14, killed: 3.5 s
+fork 112 ms
+build 2.9 s
+tests 298 ms
+removal 228 ms" style="left:33.76%;width:8.67%"><i class="fork" style="flex-grow:0.113"></i><i class="build" style="flex-grow:2.889"></i><i class="test" style="flex-grow:0.299"></i><i class="cleanup" style="flex-grow:0.228"></i></span></div>
+<div class="lane"><span data-tip="Mutant 2, killed: 4.6 s
+fork 238 ms
+build 3.7 s
+tests 326 ms
+removal 371 ms" style="left:0.00%;width:11.37%"><i class="fork" style="flex-grow:0.238"></i><i class="build" style="flex-grow:3.691"></i><i class="test" style="flex-grow:0.327"></i><i class="cleanup" style="flex-grow:0.371"></i></span><span data-tip="Mutant 8, killed: 4.8 s
+fork 197 ms
+build 4.1 s
+tests 341 ms
+removal 252 ms" style="left:11.37%;width:11.90%"><i class="fork" style="flex-grow:0.198"></i><i class="build" style="flex-grow:4.052"></i><i class="test" style="flex-grow:0.341"></i><i class="cleanup" style="flex-grow:0.253"></i></span><span data-tip="Mutant 11, killed: 4.6 s
+fork 173 ms
+build 3.8 s
+tests 412 ms
+removal 247 ms" style="left:23.27%;width:11.29%"><i class="fork" style="flex-grow:0.173"></i><i class="build" style="flex-grow:3.765"></i><i class="test" style="flex-grow:0.412"></i><i class="cleanup" style="flex-grow:0.247"></i></span><span data-tip="Mutant 15, killed: 3.5 s
+fork 122 ms
+build 2.9 s
+tests 260 ms
+removal 218 ms" style="left:34.56%;width:8.49%"><i class="fork" style="flex-grow:0.122"></i><i class="build" style="flex-grow:2.854"></i><i class="test" style="flex-grow:0.261"></i><i class="cleanup" style="flex-grow:0.219"></i></span></div>
+<div class="lane"><span data-tip="Mutant 4, survived: 4.5 s
+fork 298 ms
+build 3.6 s
+tests 337 ms
+removal 258 ms" style="left:0.00%;width:11.12%"><i class="fork" style="flex-grow:0.299"></i><i class="build" style="flex-grow:3.633"></i><i class="test" style="flex-grow:0.337"></i><i class="cleanup" style="flex-grow:0.258"></i></span><span data-tip="Mutant 7, killed: 5.0 s
+fork 187 ms
+build 4.2 s
+tests 353 ms
+removal 260 ms" style="left:11.13%;width:12.25%"><i class="fork" style="flex-grow:0.188"></i><i class="build" style="flex-grow:4.186"></i><i class="test" style="flex-grow:0.354"></i><i class="cleanup" style="flex-grow:0.260"></i></span><span data-tip="Mutant 12, timeout: 9.3 s
+fork 166 ms
+build 3.8 s
+tests 5.0 s
+removal 278 ms" style="left:23.38%;width:22.76%"><i class="fork" style="flex-grow:0.167"></i><i class="build" style="flex-grow:3.801"></i><i class="test" style="flex-grow:5.019"></i><i class="cleanup" style="flex-grow:0.279"></i></span></div>
+<div class="lane"><span data-tip="Mutant 3, unviable: 2.6 s
+fork 167 ms
+build 2.1 s
+removal 265 ms" style="left:0.00%;width:6.32%"><i class="fork" style="flex-grow:0.167"></i><i class="build" style="flex-grow:2.140"></i><i class="cleanup" style="flex-grow:0.265"></i></span><span data-tip="Mutant 5, killed: 4.3 s
+fork 129 ms
+build 3.5 s
+tests 364 ms
+removal 267 ms" style="left:6.32%;width:10.48%"><i class="fork" style="flex-grow:0.129"></i><i class="build" style="flex-grow:3.502"></i><i class="test" style="flex-grow:0.365"></i><i class="cleanup" style="flex-grow:0.268"></i></span><span data-tip="Mutant 9, killed: 4.4 s
+fork 104 ms
+build 3.7 s
+tests 383 ms
+removal 256 ms" style="left:16.80%;width:10.86%"><i class="fork" style="flex-grow:0.105"></i><i class="build" style="flex-grow:3.675"></i><i class="test" style="flex-grow:0.383"></i><i class="cleanup" style="flex-grow:0.256"></i></span><span data-tip="Mutant 13, survived: 4.1 s
+fork 137 ms
+build 3.5 s
+tests 304 ms
+removal 226 ms" style="left:27.65%;width:10.18%"><i class="fork" style="flex-grow:0.138"></i><i class="build" style="flex-grow:3.474"></i><i class="test" style="flex-grow:0.305"></i><i class="cleanup" style="flex-grow:0.226"></i></span></div>
+</div>
+<div class="run"><p><code>-j 8</code> <b>22.8 s</b> 1.79× over <code>-j 1</code></p>
+<div class="lane"><span data-tip="Mutant 1, killed: 10.4 s
+fork 283 ms
+build 8.2 s
+tests 1.7 s
+removal 241 ms" style="left:0.00%;width:25.56%"><i class="fork" style="flex-grow:0.284"></i><i class="build" style="flex-grow:8.153"></i><i class="test" style="flex-grow:1.725"></i><i class="cleanup" style="flex-grow:0.241"></i></span><span data-tip="Mutant 10, survived: 7.3 s
+fork 224 ms
+build 5.0 s
+tests 1.8 s
+removal 275 ms" style="left:25.56%;width:17.96%"><i class="fork" style="flex-grow:0.224"></i><i class="build" style="flex-grow:4.994"></i><i class="test" style="flex-grow:1.816"></i><i class="cleanup" style="flex-grow:0.275"></i></span></div>
+<div class="lane"><span data-tip="Mutant 3, unviable: 4.7 s
+fork 350 ms
+build 4.1 s
+removal 327 ms" style="left:0.00%;width:11.62%"><i class="fork" style="flex-grow:0.350"></i><i class="build" style="flex-grow:4.050"></i><i class="cleanup" style="flex-grow:0.328"></i></span><span data-tip="Mutant 9, killed: 6.7 s
+fork 351 ms
+build 5.5 s
+tests 492 ms
+removal 326 ms" style="left:11.62%;width:16.48%"><i class="fork" style="flex-grow:0.351"></i><i class="build" style="flex-grow:5.540"></i><i class="test" style="flex-grow:0.492"></i><i class="cleanup" style="flex-grow:0.326"></i></span></div>
+<div class="lane"><span data-tip="Mutant 2, killed: 10.8 s
+fork 189 ms
+build 8.1 s
+tests 2.2 s
+removal 339 ms" style="left:0.00%;width:26.65%"><i class="fork" style="flex-grow:0.190"></i><i class="build" style="flex-grow:8.088"></i><i class="test" style="flex-grow:2.229"></i><i class="cleanup" style="flex-grow:0.340"></i></span><span data-tip="Mutant 12, timeout: 11.9 s
+fork 376 ms
+build 6.3 s
+tests 5.0 s
+removal 245 ms" style="left:26.65%;width:29.27%"><i class="fork" style="flex-grow:0.376"></i><i class="build" style="flex-grow:6.280"></i><i class="test" style="flex-grow:5.010"></i><i class="cleanup" style="flex-grow:0.246"></i></span></div>
+<div class="lane"><span data-tip="Mutant 4, survived: 11.0 s
+fork 428 ms
+build 7.9 s
+tests 2.3 s
+removal 400 ms" style="left:0.00%;width:27.06%"><i class="fork" style="flex-grow:0.429"></i><i class="build" style="flex-grow:7.874"></i><i class="test" style="flex-grow:2.309"></i><i class="cleanup" style="flex-grow:0.400"></i></span><span data-tip="Mutant 15, killed: 7.0 s
+fork 284 ms
+build 6.1 s
+tests 229 ms
+removal 327 ms" style="left:27.06%;width:17.11%"><i class="fork" style="flex-grow:0.284"></i><i class="build" style="flex-grow:6.122"></i><i class="test" style="flex-grow:0.229"></i><i class="cleanup" style="flex-grow:0.327"></i></span></div>
+<div class="lane"><span data-tip="Mutant 5, killed: 11.1 s
+fork 151 ms
+build 8.2 s
+tests 2.2 s
+removal 523 ms" style="left:0.00%;width:27.37%"><i class="fork" style="flex-grow:0.152"></i><i class="build" style="flex-grow:8.238"></i><i class="test" style="flex-grow:2.225"></i><i class="cleanup" style="flex-grow:0.524"></i></span></div>
+<div class="lane"><span data-tip="Mutant 6, killed: 10.9 s
+fork 339 ms
+build 8.0 s
+tests 2.3 s
+removal 345 ms" style="left:0.00%;width:26.84%"><i class="fork" style="flex-grow:0.340"></i><i class="build" style="flex-grow:7.952"></i><i class="test" style="flex-grow:2.289"></i><i class="cleanup" style="flex-grow:0.346"></i></span><span data-tip="Mutant 13, survived: 7.0 s
+fork 436 ms
+build 5.9 s
+tests 410 ms
+removal 305 ms" style="left:26.85%;width:17.21%"><i class="fork" style="flex-grow:0.437"></i><i class="build" style="flex-grow:5.854"></i><i class="test" style="flex-grow:0.411"></i><i class="cleanup" style="flex-grow:0.305"></i></span></div>
+<div class="lane"><span data-tip="Mutant 8, killed: 10.7 s
+fork 533 ms
+build 7.7 s
+tests 2.1 s
+removal 291 ms" style="left:0.01%;width:26.22%"><i class="fork" style="flex-grow:0.533"></i><i class="build" style="flex-grow:7.743"></i><i class="test" style="flex-grow:2.105"></i><i class="cleanup" style="flex-grow:0.291"></i></span><span data-tip="Mutant 11, killed: 7.0 s
+fork 210 ms
+build 5.2 s
+tests 1.3 s
+removal 231 ms" style="left:26.23%;width:17.15%"><i class="fork" style="flex-grow:0.210"></i><i class="build" style="flex-grow:5.207"></i><i class="test" style="flex-grow:1.334"></i><i class="cleanup" style="flex-grow:0.231"></i></span></div>
+<div class="lane"><span data-tip="Mutant 7, killed: 11.0 s
+fork 439 ms
+build 8.2 s
+tests 1.9 s
+removal 384 ms" style="left:0.01%;width:26.96%"><i class="fork" style="flex-grow:0.439"></i><i class="build" style="flex-grow:8.201"></i><i class="test" style="flex-grow:1.949"></i><i class="cleanup" style="flex-grow:0.385"></i></span><span data-tip="Mutant 14, killed: 6.9 s
+fork 237 ms
+build 5.6 s
+tests 755 ms
+removal 271 ms" style="left:26.97%;width:16.93%"><i class="fork" style="flex-grow:0.238"></i><i class="build" style="flex-grow:5.627"></i><i class="test" style="flex-grow:0.756"></i><i class="cleanup" style="flex-grow:0.271"></i></span></div>
+</div>
+<div class="axis"><span style="left:0.00%">0 s</span><span style="left:24.57%">10 s</span><span style="left:49.14%">20 s</span><span style="left:73.71%">30 s</span><span style="left:98.27%">40 s</span></div>
+</div>
+
+<div class="compare">
+<div class="scroll">
+<table>
+<thead><tr><td></td><th scope="col"><code>-j 1</code></th><th scope="col"><code>-j 4</code></th><th scope="col"><code>-j 8</code></th></tr></thead>
+<tbody>
+<tr><th scope="row">Fork latency, p50</th><td>125.0 ms</td><td>161.6 ms</td><td>339.7 ms</td></tr>
+<tr><th scope="row">Fork latency, p95</th><td>149.3 ms</td><td>256.3 ms</td><td>467.6 ms</td></tr>
+<tr><th scope="row">Mutant phase, wall clock</th><td>40.7 s</td><td>18.8 s</td><td>22.8 s</td></tr>
+<tr class="lead"><th scope="row">Measured speedup over <code>-j 1</code></th><td>1.00×</td><td>2.17×</td><td>1.79×</td></tr>
+<tr><th scope="row">Build of one mutant, median</th><td>1.9 s</td><td>3.7 s</td><td>7.0 s</td></tr>
+<tr><th scope="row">Mutation score</th><td>78.6%</td><td>78.6%</td><td>78.6%</td></tr>
+<tr><th scope="row">Canary failures</th><td>0</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">VMs, points, disks, networks left</th><td>0</td><td>0</td><td>0</td></tr>
+<tr><th scope="row">Interactive report</th><td><a href="reports/c1.html">c1.html</a></td><td><a href="reports/c4.html">c4.html</a></td><td><a href="reports/c8.html">c8.html</a></td></tr>
+</tbody>
+</table>
+</div>
+<div>
+<p><b><code>-j 8</code> is slower than <code>-j 4</code> here.</b> Its eight VMs ask for 16&nbsp;vCPUs on a host that has 8. The median build goes from 3.7 s to 7.0 s, and that costs more than the extra forks gain.</p>
+<p><b>Each setting ran once,</b> so there is no spread between runs, and only 15 forks stand behind each p95. The host's CPU was not profiled: the reason for <code>-j 8</code> comes from the step times.</p>
+<p><b>The reports show a higher speedup,</b> 3.67× and 5.91×. They add up every mutant's own time and divide it by the wall clock, which flatters a crowded host. This table divides the <code>-j 1</code> wall clock by the other run's.</p>
+</div>
+</div>
+</section>
+
+<section>
+<h2>What a run finds</h2>
+<p>Three of the 15 mutants survived in every run. The example leaves those gaps in its tests on purpose. This is the first: no test sends a transfer of 0, so nothing notices when one is accepted.</p>
+<article>
+<h3><span><b><code>src/lib.rs:81</code></b><code>&lt;=</code> became <code>&lt;</code></span></h3>
+<div class="scroll"><table class="diff"><tbody>
+<tr><td>80</td><td></td><td><code>    ) -&gt; io::Result&lt;Transfer&gt; {</code></td></tr>
+<tr class="gone"><td>81</td><td>−</td><td><code>        if amount <mark>&lt;=</mark> 0 || from == to {</code></td></tr>
+<tr class="new"><td>81</td><td>+</td><td><code>        if amount <mark>&lt;</mark> 0 || from == to {</code></td></tr>
+<tr><td>82</td><td></td><td><code>            return Ok(Transfer::Invalid);</code></td></tr>
+<tr><td>83</td><td></td><td><code>        }</code></td></tr>
+</tbody></table></div>
+</article>
+<p>The <a href="reports/c4.html">report</a> has all three, with the time of every fork and the tests that caught each of the others.</p>
+</section>
+
+<section>
+<h2>Run it</h2>
+<p>You need Rust 1.90 or later. Listing the mutants needs no cluster.</p>
+<article>
+<h3>List the mutants <button type="button">Copy</button></h3>
+<pre tabindex="0"><code>git clone https://github.com/vayungodara/mutfork
+cd mutfork
+cargo build --release
+export PATH="$PWD/target/release:$PATH"
+mutfork mutants examples/stateful-ledger</code></pre>
+</article>
+<article>
+<h3>Test them on a Virtax cluster <button type="button">Copy</button></h3>
+<pre tabindex="0"><code>export VIRTAX_API=192.0.2.10     # your cluster's API address, or use --api
+mutfork run examples/stateful-ledger -j 4 \
+  --api-key-file ~/.config/virtax/api-key \
+  --json reports/c4.json --html reports/c4.html</code></pre>
+</article>
+<p>The second one needs a Virtax cluster and <code>vx</code> 0.1.21. <a href="https://docs.virtax.dev/setup/install/one-server.md">One server</a> is enough. The <a href="https://github.com/vayungodara/mutfork#quickstart">README</a> has the firewall rules for a host that also runs Docker, and how to set up your own project.</p>
+</section>
+
+<footer>
+<p>MIT licensed. Written during the Virtax Holiday Hackathon, starting on 26 December 2026. The log, JSON and report of every run are in <a href="https://github.com/vayungodara/mutfork/tree/HEAD/benchmarks"><code>benchmarks/</code></a>.</p>
+</footer>
+</main>
+<div id="tip" hidden></div>
+<script>
+for (const button of document.querySelectorAll("h3 button")) {
+  button.addEventListener("click", async () => {
+    const code = button.closest("article").querySelector("pre");
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      button.textContent = "Copied";
+    } catch {
+      getSelection().selectAllChildren(code);
+      button.textContent = "Selected";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 1500);
+  });
+}
+
+const tip = document.getElementById("tip");
+for (const mark of document.querySelectorAll("[data-tip]")) {
+  mark.addEventListener("pointermove", ({ clientX: x, clientY: y }) => {
+    tip.textContent = mark.dataset.tip;
+    tip.hidden = false;
+    const { width, height } = tip.getBoundingClientRect();
+    tip.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - width - 8))}px`;
+    tip.style.top = `${y - height - 12 < 8 ? y + 16 : y - height - 12}px`;
+  });
+  mark.addEventListener("pointerleave", () => { tip.hidden = true; });
+}
+addEventListener("scroll", () => { tip.hidden = true; }, { passive: true });
+</script>
+</body>
+</html>
