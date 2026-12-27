@@ -1,0 +1,162 @@
+=== LIVE RUN PG START: 2026-12-27T00:17:41Z ===
+
+>>> RUN PG -j 1 (2026-12-27T00:17:41Z <<<
+run 6b305925x6897: 26 mutants
+fetching docker.io/library/rust:1-slim
+booting the source VM
+setup: sh setup.sh
+build: cargo test --offline --no-run
+captured the live VM in 3.2 s
+tests pass without a mutation (fork 142 ms, build 1.8 s, tests 2.9 s, all 5.0 s); timeout 20 s
+  m1  survived  src/lib.rs:49:14 replace `>=` with `>`  (fork 132 ms, build 2.0 s, tests 3.1 s, all 5.5 s)
+  m2  killed    src/lib.rs:54:22 replace `*` with `/`  (fork 149 ms, build 1.9 s, tests 3.2 s, all 5.5 s)
+  m3  survived  src/lib.rs:55:17 replace `>=` with `>`  (fork 141 ms, build 2.0 s, tests 2.7 s, all 5.1 s)
+  m4  killed    src/lib.rs:56:14 replace `-` with `+`  (fork 134 ms, build 1.9 s, tests 3.0 s, all 5.4 s)
+  m5  killed    src/lib.rs:56:21 replace `/` with `*`  (fork 144 ms, build 1.9 s, tests 3.1 s, all 5.5 s)
+  m6  killed    src/lib.rs:96:29 replace `||` with `&&`  (fork 144 ms, build 2.1 s, tests 2.8 s, all 5.4 s)
+  m7  killed    src/lib.rs:96:75 replace `<=` with `<`  (fork 136 ms, build 2.1 s, tests 3.0 s, all 5.5 s)
+  m8  killed    src/lib.rs:127:26 replace `<` with `<=`  (fork 133 ms, build 2.0 s, tests 3.1 s, all 5.5 s)
+  m9  killed    src/lib.rs:132:41 replace `-` with `+`  (fork 149 ms, build 2.2 s, tests 3.0 s, all 5.7 s)
+ m10  killed    src/lib.rs:140:23 replace `+=` with `-=`  (fork 148 ms, build 2.0 s, tests 3.0 s, all 5.4 s)
+ m11  killed    src/lib.rs:142:31 replace `+` with `-`  (fork 147 ms, build 2.1 s, tests 2.6 s, all 5.1 s)
+ m12  killed    src/lib.rs:155:31 replace `!=` with `==`  (fork 160 ms, build 2.0 s, tests 3.1 s, all 5.5 s)
+ m13  killed    src/lib.rs:155:44 replace `||` with `&&`  (fork 162 ms, build 2.0 s, tests 3.0 s, all 5.5 s)
+ m14  killed    src/lib.rs:155:61 replace `!=` with `==`  (fork 124 ms, build 2.0 s, tests 2.7 s, all 5.1 s)
+ m15  killed    src/lib.rs:179:29 replace `-` with `+`  (fork 123 ms, build 2.2 s, tests 2.7 s, all 5.4 s)
+ m16  killed    src/lib.rs:180:21 replace `<` with `<=`  (fork 133 ms, build 2.1 s, tests 2.6 s, all 5.2 s)
+ m17  killed    src/lib.rs:180:25 replace `||` with `&&`  (fork 125 ms, build 1.9 s, tests 3.0 s, all 5.3 s)
+ m18  killed    src/lib.rs:180:35 replace `<=` with `<`  (fork 123 ms, build 2.0 s, tests 2.7 s, all 5.1 s)
+ m19  killed    src/lib.rs:180:40 replace `||` with `&&`  (fork 141 ms, build 1.8 s, tests 3.1 s, all 5.4 s)
+ m20  killed    src/lib.rs:180:50 replace `>` with `>=`  (fork 118 ms, build 2.2 s, tests 2.8 s, all 5.4 s)
+ m21  killed    src/lib.rs:180:57 replace `||` with `&&`  (fork 150 ms, build 2.0 s, tests 2.7 s, all 5.1 s)
+ m22  survived  src/lib.rs:180:65 replace `>` with `>=`  (fork 134 ms, build 2.3 s, tests 3.0 s, all 5.7 s)
+ m23  killed    src/lib.rs:184:48 replace `+` with `-`  (fork 143 ms, build 2.0 s, tests 3.2 s, all 5.6 s)
+ m24  killed    src/lib.rs:185:23 replace `==` with `!=`  (fork 130 ms, build 2.1 s, tests 2.9 s, all 5.3 s)
+ m25  killed    src/lib.rs:226:22 replace `+=` with `-=`  (fork 140 ms, build 2.0 s, tests 3.2 s, all 5.5 s)
+ m26  killed    src/lib.rs:227:22 replace `<` with `<=`  (fork 134 ms, build 1.8 s, tests 1.4 s, all 3.6 s)
+
+  project         postgres-orders
+  concurrency     1
+  mutants         26
+    killed        23
+    timeout       0
+    survived      3
+    unviable      0
+    error         0
+  mutation score  88.5% (23 of 26 noticed)
+  fork latency    p50 138 ms, p95 157 ms, max 162 ms (26 forks)
+  wall clock      138.2 s
+  sequential sum  138.2 s
+  speedup         1.00x
+  prepared once   66.3 s (boot 31.7 s, setup 31.4 s, build 3.2 s), captured in 3.2 s
+  left behind     0
+
+surviving mutants, which no test noticed:
+
+  src/lib.rs:49:14 replace `>=` with `>`
+    - if goods >= FREE_SHIPPING { 0 } else { SHIPPING }
+    + if goods > FREE_SHIPPING { 0 } else { SHIPPING }
+
+  src/lib.rs:55:17 replace `>=` with `>`
+    - if quantity >= BULK {
+    + if quantity > BULK {
+
+  src/lib.rs:180:65 replace `>` with `>=`
+    - if days < 0 || amount <= 0 || amount > left || days > RETURN_DAYS {
+    + if days < 0 || amount <= 0 || amount > left || days >= RETURN_DAYS {
+
+wrote reports/pg-c1.json
+wrote reports/pg-c1.html
+exit 0
+
+>>> RUN PG -j 4 (2026-12-27T00:21:18Z <<<
+run 6b3059fex7207: 26 mutants
+fetching docker.io/library/rust:1-slim
+booting the source VM
+setup: sh setup.sh
+build: cargo test --offline --no-run
+captured the live VM in 891 ms
+tests pass without a mutation (fork 107 ms, build 1.9 s, tests 3.1 s, all 5.4 s); timeout 20 s
+  m2  killed    src/lib.rs:54:22 replace `*` with `/`  (fork 118 ms, build 4.3 s, tests 4.5 s, all 9.2 s)
+  m3  survived  src/lib.rs:55:17 replace `>=` with `>`  (fork 195 ms, build 4.6 s, tests 4.5 s, all 9.6 s)
+  m1  survived  src/lib.rs:49:14 replace `>=` with `>`  (fork 276 ms, build 4.6 s, tests 4.6 s, all 9.8 s)
+  m4  killed    src/lib.rs:56:14 replace `-` with `+`  (fork 233 ms, build 5.1 s, tests 4.5 s, all 10.1 s)
+  m5  killed    src/lib.rs:56:21 replace `/` with `*`  (fork 112 ms, build 3.4 s, tests 5.0 s, all 8.8 s)
+  m6  killed    src/lib.rs:96:29 replace `||` with `&&`  (fork 133 ms, build 4.1 s, tests 4.6 s, all 9.1 s)
+  m7  killed    src/lib.rs:96:75 replace `<=` with `<`  (fork 129 ms, build 4.5 s, tests 4.5 s, all 9.5 s)
+  m8  killed    src/lib.rs:127:26 replace `<` with `<=`  (fork 140 ms, build 4.5 s, tests 4.3 s, all 9.3 s)
+  m9  killed    src/lib.rs:132:41 replace `-` with `+`  (fork 130 ms, build 3.4 s, tests 5.2 s, all 9.0 s)
+ m10  killed    src/lib.rs:140:23 replace `+=` with `-=`  (fork 125 ms, build 3.9 s, tests 4.6 s, all 8.9 s)
+ m11  killed    src/lib.rs:142:31 replace `+` with `-`  (fork 156 ms, build 4.4 s, tests 4.0 s, all 8.9 s)
+ m12  killed    src/lib.rs:155:31 replace `!=` with `==`  (fork 157 ms, build 4.4 s, tests 4.3 s, all 9.2 s)
+ m13  killed    src/lib.rs:155:44 replace `||` with `&&`  (fork 123 ms, build 3.2 s, tests 5.3 s, all 8.9 s)
+ m14  killed    src/lib.rs:155:61 replace `!=` with `==`  (fork 109 ms, build 4.0 s, tests 4.4 s, all 8.9 s)
+ m15  killed    src/lib.rs:179:29 replace `-` with `+`  (fork 132 ms, build 4.4 s, tests 4.4 s, all 9.2 s)
+ m16  killed    src/lib.rs:180:21 replace `<` with `<=`  (fork 136 ms, build 4.3 s, tests 4.2 s, all 9.0 s)
+ m17  killed    src/lib.rs:180:25 replace `||` with `&&`  (fork 119 ms, build 3.5 s, tests 5.4 s, all 9.3 s)
+ m18  killed    src/lib.rs:180:35 replace `<=` with `<`  (fork 133 ms, build 3.9 s, tests 4.6 s, all 9.0 s)
+ m19  killed    src/lib.rs:180:40 replace `||` with `&&`  (fork 191 ms, build 4.4 s, tests 4.2 s, all 9.2 s)
+ m20  killed    src/lib.rs:180:50 replace `>` with `>=`  (fork 154 ms, build 4.1 s, tests 4.6 s, all 9.1 s)
+ m21  killed    src/lib.rs:180:57 replace `||` with `&&`  (fork 126 ms, build 3.7 s, tests 4.7 s, all 8.8 s)
+ m22  survived  src/lib.rs:180:65 replace `>` with `>=`  (fork 131 ms, build 3.8 s, tests 4.5 s, all 8.8 s)
+ m24  killed    src/lib.rs:185:23 replace `==` with `!=`  (fork 151 ms, build 4.5 s, tests 4.0 s, all 8.9 s)
+ m23  killed    src/lib.rs:184:48 replace `+` with `-`  (fork 175 ms, build 4.6 s, tests 4.0 s, all 9.0 s)
+ m26  killed    src/lib.rs:227:22 replace `<` with `<=`  (fork 120 ms, build 2.8 s, tests 1.7 s, all 5.0 s)
+ m25  killed    src/lib.rs:226:22 replace `+=` with `-=`  (fork 125 ms, build 2.8 s, tests 3.1 s, all 6.3 s)
+
+  project         postgres-orders
+  concurrency     4
+  mutants         26
+    killed        23
+    timeout       0
+    survived      3
+    unviable      0
+    error         0
+  mutation score  88.5% (23 of 26 noticed)
+  fork latency    p50 133 ms, p95 223 ms, max 276 ms (26 forks)
+  wall clock      60.2 s
+  sequential sum  230.9 s
+  speedup         3.83x
+  prepared once   63.3 s (boot 30.5 s, setup 29.9 s, build 2.9 s), captured in 891 ms
+  left behind     0
+
+surviving mutants, which no test noticed:
+
+  src/lib.rs:49:14 replace `>=` with `>`
+    - if goods >= FREE_SHIPPING { 0 } else { SHIPPING }
+    + if goods > FREE_SHIPPING { 0 } else { SHIPPING }
+
+  src/lib.rs:55:17 replace `>=` with `>`
+    - if quantity >= BULK {
+    + if quantity > BULK {
+
+  src/lib.rs:180:65 replace `>` with `>=`
+    - if days < 0 || amount <= 0 || amount > left || days > RETURN_DAYS {
+    + if days < 0 || amount <= 0 || amount > left || days >= RETURN_DAYS {
+
+wrote reports/pg-c4.json
+wrote reports/pg-c4.html
+exit 0
+
+=== CANARY ===
+0
+0
+=== LEFTOVERS ===
+MACHINES
+ID                        NAME         KIND  PHASE    CPUS  MEMORY  WORKER
+mch_fb9338ad7d2c59ec6a4b  smoke-src    oci   running  1     1 GiB   worker-0
+mch_1702cba41b4e8a75a3e3  smoke-fork   oci   running  1     1 GiB   worker-0
+mch_0bbf6e99a13c2aa2cd69  smoke-fork2  oci   running  1     1 GiB   worker-0
+POINTS
+ID                        NAME         MACHINE                   KIND  READY
+pnt_7fb5196bd53451feb56d  smoke-point  mch_fb9338ad7d2c59ec6a4b  oci   yes
+DISKS
+ID                        NAME              SIZE    STATE   IMAGE
+dsk_37fedd22166fb1a2844b  smoke-boot        10 GiB  ready   docker.io/library/busybox:1.37
+dsk_d7892e7ff611ce882d71                    10 GiB  frozen  docker.io/library/busybox:1.37
+dsk_0c40a6d3bf27bb25aa8b  smoke-fork-boot   10 GiB  ready   docker.io/library/busybox:1.37
+dsk_8862a8e545a7989676c7  smoke-fork2-boot  10 GiB  ready   docker.io/library/busybox:1.37
+NETS
+ID                        NAME       CONNECTED  LEARNED
+net_31334b54d951253d24fc  smoke-net
+=== LIVE RUN PG END: 2026-12-27T00:23:29Z ===

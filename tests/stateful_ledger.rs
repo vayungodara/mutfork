@@ -2,22 +2,24 @@
 //! every mutant, and each fork has its own copy of the filled database.
 #![cfg(target_os = "linux")]
 
+mod cargo_vm;
 mod fake_redis;
 
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use anyhow::{Context, Result};
+use cargo_vm::{checkout, exec, scratch, shown};
 use fake_redis::Store;
-use mutfork::mock::{Files, MockVirtax};
-use mutfork::report::{Outcome, Report};
+use mutfork::mock::MockVirtax;
+use mutfork::report::Outcome;
 use mutfork::runner;
 use mutfork::settings::Settings;
 use mutfork::virtax::{ExecOutput, Exit};
 
 const CANARY: &str = "state_bleed_canary";
+/// The variable that says where the ledger's Redis is.
+const REDIS: &str = "LEDGER_REDIS";
 
 fn ledger() -> &'static Path {
     Path::new(concat!(
@@ -31,51 +33,6 @@ fn seeded() -> Store {
     let seed = Command::new("sh").arg(ledger().join("seed.sh")).output();
     let seed = seed.expect("seed.sh runs").stdout;
     Store::filled(&String::from_utf8(seed).expect("commands are text"))
-}
-
-/// Runs a command as a VM would, and kills it and all it started when it takes
-/// too long, which is what `vx machine exec --timeout` does.
-fn exec(dir: &Path, command: &str, redis: &str, seconds: u32) -> Result<ExecOutput> {
-    let ran = Command::new("timeout")
-        .args(["-s", "KILL", &seconds.to_string(), "sh", "-c", command])
-        .current_dir(dir)
-        .env("CARGO_TARGET_DIR", dir.join("target"))
-        .env("LEDGER_REDIS", redis)
-        .output()
-        .context("cannot run it")?;
-    let output = [ran.stdout, ran.stderr].concat();
-    Ok(ExecOutput {
-        // `timeout` dies of its own signal together with the command.
-        exit: ran.status.code().map_or(Exit::TimedOut, Exit::Code),
-        output: String::from_utf8_lossy(&output).into_owned(),
-    })
-}
-
-/// A directory with these files of the machine. The same files have the same
-/// one, so that a test finds what the build before it made.
-fn checkout(root: &Path, files: &Files) -> Result<PathBuf> {
-    let mut hasher = DefaultHasher::new();
-    files.hash(&mut hasher);
-    let dir = root.join(format!("{:x}", hasher.finish()));
-    if !dir.exists() {
-        for (path, bytes) in files {
-            let path = dir.join(path.strip_prefix("/work/").context("outside of /work")?);
-            fs::create_dir_all(path.parent().context("it has no directory")?)?;
-            fs::write(path, bytes)?;
-        }
-    }
-    Ok(dir)
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&root);
-    root
-}
-
-fn shown(report: &Report, outcome: &Outcome) -> Vec<String> {
-    let tested = report.tested.iter().filter(|one| one.outcome == *outcome);
-    tested.map(|one| one.mutant.to_string()).collect()
 }
 
 #[test]
@@ -92,9 +49,9 @@ fn every_mutant_ends_as_the_example_means_it_to() {
                 }),
                 "cargo test --offline" => {
                     let redis = fake_redis::serve(seeded.clone());
-                    exec(&checkout(&root, files)?, command, &redis, 5)
+                    exec(&checkout(&root, files)?, command, (REDIS, &redis), 5)
                 }
-                _ => exec(&checkout(&root, files)?, command, "nowhere", 60),
+                _ => exec(&checkout(&root, files)?, command, (REDIS, "nowhere"), 60),
             }
         })
     };
@@ -147,7 +104,7 @@ fn the_canary_notices_a_database_that_was_used_before() {
     }
     let redis = fake_redis::serve(seeded());
     let canary = format!("cargo test --offline {CANARY}");
-    let run = || exec(&dir, &canary, &redis, 60).expect("cargo runs");
+    let run = || exec(&dir, &canary, (REDIS, &redis), 60).expect("cargo runs");
     let (first, second) = (run(), run());
     assert_eq!(first.exit, Exit::Code(0), "{}", first.output);
     assert_eq!(second.exit, Exit::Code(101), "{}", second.output);

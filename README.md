@@ -4,43 +4,59 @@ mutfork tests every mutant of a Rust project in its own live fork of one running
 
 Mutation testing changes your code in small ways and checks that your tests notice. It runs the whole suite once per change, so a suite that writes to a real Redis or Postgres needs a clean database every time. mutfork prepares one VM, captures it with its memory, and forks it for each mutant.
 
-- [Showcase page](https://mutfork.vercel.app/), with a narrated 44-second demo and the interactive report of each run
-- [HTML report of the `-j 4` run](https://mutfork.vercel.app/reports/c4.html), the one in the picture below
+- [Showcase page](https://mutfork.vercel.app/), which plays back all five live runs second by second, with a narrated 44-second demo
+- HTML reports of the `-j 4` runs: [PostgreSQL](https://mutfork.vercel.app/reports/pg-c4.html) and [Redis](https://mutfork.vercel.app/reports/c4.html)
 - [Repository](https://github.com/vayungodara/mutfork)
 
-![The report of a live run at -j 4: a score of 78.6%, a fork latency of 161 ms at p50, and nothing left on the cluster](demo/c4-kpi.png)
+[![The PostgreSQL run at -j 4 on one time axis: one VM is prepared in 63.3 s and captured while it runs, then 26 live forks go four at a time and take 60.2 s](docs/og.png)](https://mutfork.vercel.app/)
 
 ## Live results
 
-Measured on 26 December 2026 with `examples/stateful-ledger`: 15 mutants, and a Redis filled by 282,252 commands. Virtax 0.1.21 ran on one host with 8 vCPUs and 32 GiB. Each VM had 2 vCPUs and 2 GiB.
+Two targets, each with a real database that the tests change:
 
-| | `-j 1` | `-j 4` | `-j 8` |
-| - | -: | -: | -: |
-| Fork latency, p50 | 125.0 ms | 161.6 ms | 339.7 ms |
-| Fork latency, p95 | 149.3 ms | 256.3 ms | 467.6 ms |
-| Fork latency, max | 155.3 ms | 298.6 ms | 533.3 ms |
-| Mutant phase, wall clock | 40.7 s | **18.8 s** | 22.8 s |
-| **Measured speedup over `-j 1`** | 1.00× | **2.17×** | **1.79×** |
-| Build of one mutant, median | 1.9 s | 3.7 s | 7.0 s |
-| Preparing the source VM, once | 42.1 s | 41.0 s | 42.0 s |
-| Whole command, start to end | 87.1 s | 63.1 s | 69.1 s |
-| Mutation score | 78.6% | 78.6% | 78.6% |
-| Killed / timeout / survived / unviable / error | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 |
-| Mutants the state-bleed canary failed for | 0 | 0 | 0 |
-| VMs, points, disks and networks left | 0 | 0 | 0 |
+- **Redis**, `examples/stateful-ledger`: a payments ledger, filled by 282,252 commands. 15 mutants, measured on 26 December 2026.
+- **PostgreSQL**, `examples/postgres-orders`: a web shop's orders, 460,500 rows. 26 mutants, measured on 27 December 2026.
 
-**`-j 8` is slower than `-j 4` here.** Eight forks run eight `rustc` builds and eight Redis servers in VMs that ask for 16 vCPUs, next to Virtax itself, on a host that has 8. The median build goes from 3.7 s to 7.0 s, and that costs more than the extra forks gain. Of the three settings measured, `-j 4` is the sweet spot for this host.
+Virtax 0.1.21 ran on one host with 8 vCPUs and 32 GiB. Each VM had 2 vCPUs and 2 GiB.
 
-**The speedup is wall clock against wall clock.** The reports also show a `speedup` of 3.67× at `-j 4` and 5.91× at `-j 8`. That number is all the mutants' own times added up, divided by the wall clock. It flatters a crowded host, because a slow build counts as work done. The table divides the `-j 1` wall clock by the other run's.
+| | Redis `-j 1` | Redis `-j 4` | Redis `-j 8` | PostgreSQL `-j 1` | PostgreSQL `-j 4` |
+| - | -: | -: | -: | -: | -: |
+| Fork latency, p50 | 125.0 ms | 161.6 ms | 339.7 ms | 138.4 ms | 133.2 ms |
+| Fork latency, p95 | 149.3 ms | 256.3 ms | 467.6 ms | 157.8 ms | 223.8 ms |
+| Fork latency, max | 155.3 ms | 298.6 ms | 533.3 ms | 162.4 ms | 276.7 ms |
+| Mutant phase, wall clock | 40.7 s | **18.8 s** | 22.8 s | 138.2 s | **60.2 s** |
+| **Measured speedup over `-j 1`** | 1.00× | **2.17×** | **1.79×** | 1.00× | **2.29×** |
+| Build of one mutant, median | 1.9 s | 3.7 s | 7.0 s | 2.0 s | 4.2 s |
+| Installing and filling the database, once | 6.5 s | 6.3 s | 6.8 s | 31.4 s | 29.9 s |
+| Preparing the source VM in all, once | 42.1 s | 41.0 s | 42.0 s | 66.3 s | 63.3 s |
+| Capturing the running VM, once | 1.6 s | 572 ms | 1.7 s | 3.2 s | 891 ms |
+| Whole command, start to end | 87.1 s | 63.1 s | 69.1 s | not timed | not timed |
+| Mutation score | 78.6% | 78.6% | 78.6% | 88.5% | 88.5% |
+| Killed / timeout / survived / unviable / error | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 | 23 / 0 / 3 / 0 / 0 | 23 / 0 / 3 / 0 / 0 |
+| Mutants the state-bleed canary failed for | 0 | 0 | 0 | 0 | 0 |
+| VMs, points, disks and networks left | 0 | 0 | 0 | 0 | 0 |
 
-**What these numbers don't show.** Each setting ran once, so there is no spread between runs. Only 15 forks stand behind each p95. The host's CPU was not profiled: the reason for `-j 8` comes from the step times in the JSON.
+**`-j 8` is slower than `-j 4` for Redis.** Eight forks run eight `rustc` builds and eight Redis servers in VMs that ask for 16 vCPUs, next to Virtax itself, on a host that has 8. The median build goes from 3.7 s to 7.0 s, and that costs more than the extra forks gain. Of the three settings measured, `-j 4` is the sweet spot for this host. PostgreSQL was not run at `-j 8`.
 
-The raw files are in [`benchmarks/`](benchmarks): the JSON and HTML report of each run, and the full output in `live-run-2.log` (`-j 1` and `-j 4`) and `live-run-3.log` (`-j 8`). The HTML reports are also online: [`-j 1`](https://mutfork.vercel.app/reports/c1.html), [`-j 4`](https://mutfork.vercel.app/reports/c4.html) and [`-j 8`](https://mutfork.vercel.app/reports/c8.html). Two things in `live-run-2.log` need explaining:
+**The speedup is wall clock against wall clock.** The reports also show a `speedup`: for Redis 3.67× at `-j 4` and 5.91× at `-j 8`, for PostgreSQL 3.83× at `-j 4`. That number is all the mutants' own times added up, divided by the wall clock. It flatters a crowded host, because a slow build counts as work done. The table divides the `-j 1` wall clock by that of the other run on the same database. The one-time preparation is not part of either.
 
-- Its canary count ended in a `jq` error, from a quoting mistake in the shell. The zeros above are counted from the JSON files, with the command under [Reproduce the numbers](#reproduce-the-numbers).
-- Its list of what is left on the cluster shows `smoke-*` resources. They belong to a manual test of Virtax from earlier that day. Nothing named `mutfork-*` is there. After `-j 8` no such list was taken, so that 0 is mutfork's own check of the cluster.
+**The Redis runs are older than one fix.** mutfork did not mutate the `if` of a match arm then. With the fix, the ledger still has the same 15 mutants.
+
+**What these numbers don't show.** Each setting ran once, so there is no spread between runs. Only 15 or 26 forks stand behind each p95. The host's CPU was not profiled: the reason for `-j 8` comes from the step times in the JSON.
+
+The raw files are in [`benchmarks/`](benchmarks): the JSON and HTML report of each run, and the full output in `live-run-2.log` (Redis at `-j 1` and `-j 4`), `live-run-3.log` (Redis at `-j 8`) and `live-run-pg.log` (PostgreSQL). The HTML reports are also online:
+
+- Redis: [`-j 1`](https://mutfork.vercel.app/reports/c1.html), [`-j 4`](https://mutfork.vercel.app/reports/c4.html) and [`-j 8`](https://mutfork.vercel.app/reports/c8.html)
+- PostgreSQL: [`-j 1`](https://mutfork.vercel.app/reports/pg-c1.html) and [`-j 4`](https://mutfork.vercel.app/reports/pg-c4.html)
+
+Two things in the logs need explaining:
+
+- The canary count in `live-run-2.log` ended in a `jq` error, from a quoting mistake in the shell. The zeros above are counted from the JSON files, with the command under [Reproduce the numbers](#reproduce-the-numbers).
+- The lists of what is left on the cluster, in `live-run-2.log` and `live-run-pg.log`, show `smoke-*` resources. They belong to a manual test of Virtax from before the runs. Nothing named `mutfork-*` is there. After Redis at `-j 8` no such list was taken, so that 0 is mutfork's own check of the cluster.
 
 ## How it works
+
+The drawing shows the Redis ledger. `postgres-orders` goes the same way, with a PostgreSQL that `setup.sh` installs, migrates and fills.
 
 ```text
    your project
@@ -87,9 +103,13 @@ The raw files are in [`benchmarks/`](benchmarks): the JSON and HTML report of ea
 
 The ledger's tests move money, use up ids, hit rate limits and pay out a whole batch, and they never clean up. `state_bleed_canary` reads the database before any of them changes it. It fails if another run has used this Redis, if a count or the sum of all money differs, or if this Redis is not the very process that was filled.
 
-In each live run the canary passed in the control fork and in the 13 mutants whose tests ran to the end. The other two give no answer: one does not compile, and one ran into the timeout.
+The shop's tests are rougher. They let eight buyers race for the last three items, roll transactions back and delete 25,858 old orders. Its canary first takes a number from a PostgreSQL sequence, which never gives one twice, not even after a rollback. Then it compares a hash over all rows of each table, the next order number and the server's start time with what was recorded when the data went in.
+
+In each live Redis run the canary passed in the control fork and in the 13 mutants whose tests ran to the end. The other two give no answer: one does not compile, and one ran into the timeout.
 
 That timeout is `m12`. It turns `> 0` into `>= 0` in the loop that pays the batch, so the loop never ends. The 5 s limit stopped it, its VM was removed, and the other mutants went on.
+
+In both PostgreSQL runs all 26 mutants had their tests run to the end, and the canary passed in every one and in the control forks.
 
 ## What is new
 
@@ -107,6 +127,7 @@ cd mutfork
 cargo build --release
 export PATH="$PWD/target/release:$PATH"
 mutfork mutants examples/stateful-ledger
+mutfork mutants examples/postgres-orders
 ```
 
 To run them you need a Virtax cluster and `vx` 0.1.21. [One server](https://docs.virtax.dev/setup/install/one-server.md) is enough.
@@ -118,11 +139,13 @@ mutfork run examples/stateful-ledger -j 4 \
   --json reports/c4.json --html reports/c4.html
 ```
 
+For PostgreSQL, put `examples/postgres-orders` in its place.
+
 `VIRTAX_API_KEY` works in place of `--api-key-file`. The key is given to `vx` in its environment, never as an argument, and never enters a VM.
 
 `mutfork run` exits with 0 when every mutant was tried, survivors included, and nothing is left on the cluster. Otherwise it exits with 1.
 
-The ledger installs Redis with `apt-get` in the source VM, so VMs must reach the internet. On a host that also runs Docker, Docker's firewall blocks them until you add two rules:
+The stateful examples install Redis or PostgreSQL with `apt-get` in the source VM, so VMs must reach the internet. On a host that also runs Docker, Docker's firewall blocks them until you add two rules:
 
 ```bash
 sudo iptables -I DOCKER-USER -s 10.64.0.0/10 -j ACCEPT
@@ -150,13 +173,19 @@ for n in 1 4 8; do
     --api-key-file ~/.config/virtax/api-key \
     --json reports/c$n.json --html reports/c$n.html
 done
+for n in 1 4; do
+  mutfork run examples/postgres-orders -j $n \
+    --api-key-file ~/.config/virtax/api-key \
+    --json reports/pg-c$n.json --html reports/pg-c$n.html
+done
 ```
 
-These two commands print the speedups and the canary's failures. Put `benchmarks` in place of `reports` to check the table above:
+These commands print the speedups and the canary's failures. Put `benchmarks` in place of `reports` to check the table above:
 
 ```bash
 jq -s '.[0].timing.wall_ms as $one | .[] | $one / .timing.wall_ms' reports/c1.json reports/c4.json reports/c8.json
-jq '[.mutants[] | select(.killed_by | index("state_bleed_canary"))] | length' reports/c1.json reports/c4.json reports/c8.json
+jq -s '.[0].timing.wall_ms as $one | .[] | $one / .timing.wall_ms' reports/pg-c1.json reports/pg-c4.json
+jq '[.mutants[] | select(.killed_by | index("state_bleed_canary"))] | length' reports/c1.json reports/c4.json reports/c8.json reports/pg-c1.json reports/pg-c4.json
 ```
 
 ## Reading a result
@@ -169,13 +198,18 @@ jq '[.mutants[] | select(.killed_by | index("state_bleed_canary"))] | length' re
 | unviable | The mutant does not compile | left out |
 | error | The cluster failed, not the tests | left out |
 
-The score is noticed ÷ (noticed + survived). For the ledger that is 11 of 14. Its three survivors are gaps left in the tests on purpose:
+The score is noticed ÷ (noticed + survived). For the ledger that is 11 of 14, and for the shop 23 of 26. The three survivors of each are gaps left in the tests on purpose:
 
 | Survivor | What no test notices |
 | - | - |
+| **Redis ledger** | |
 | `amount <= 0` → `amount < 0` | A transfer of nothing is accepted |
 | `available < total` → `available <= total` | Nobody can spend their last cent |
 | `fee(amount) / 2` → `fee(amount) * 2` | Batches charge four times the fee, and the books still balance |
+| **PostgreSQL orders** | |
+| `goods >= FREE_SHIPPING` → `goods > FREE_SHIPPING` | An order of exactly 50.00 pays for shipping |
+| `quantity >= BULK` → `quantity > BULK` | Ten of one product cost the full price |
+| `days > RETURN_DAYS` → `days >= RETURN_DAYS` | A refund on the last allowed day is refused |
 
 ### Reports
 
@@ -220,7 +254,7 @@ timeout = 5
 | `!x` | `x` |
 | `true` `false` | `false` `true` |
 
-Types, patterns, attributes, code inside macros, `#[test]` functions and `#[cfg(test)]` modules are left alone.
+The `if` of a match arm is mutated too. Types, patterns, attributes, code inside macros, `#[test]` functions and `#[cfg(test)]` modules are left alone.
 
 ## The code
 
@@ -236,10 +270,11 @@ Types, patterns, attributes, code inside macros, `#[test]` functions and `#[cfg(
 | `src/vx.rs` | The real backend, which runs the `vx` command line |
 | `src/mock.rs` | The in-memory backend for tests |
 | `examples/stateful-ledger` | A payments ledger whose tests change a real Redis |
+| `examples/postgres-orders` | A web shop's order service whose tests change and delete rows of a real PostgreSQL |
 | `examples/pricing` | A small target whose tests have gaps on purpose |
 | `docs/` | The showcase page, with its demo and copies of the reports in `benchmarks/` |
 
-`cargo test` runs 47 tests and needs no cluster and no Redis. Whole runs use the mock, and the real backend is tested against a scripted `vx`. `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with `cargo`, each against its own copy of the filled database, which `tests/fake_redis` serves.
+`cargo test` runs 49 tests and needs no cluster and no database. Whole runs use the mock, and the real backend is tested against a scripted `vx`. `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with `cargo`, each against its own copy of the filled database, which `tests/fake_redis` serves. `tests/postgres_orders.rs` does the same on a real PostgreSQL, so those two tests are ignored unless you ask for them: its first lines say how.
 
 ## License
 

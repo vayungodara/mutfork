@@ -9,7 +9,7 @@ use proc_macro2::Span;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, BinOp, ExprBinary, ExprLit, ExprUnary, ItemFn, ItemMod, Lit, Meta, Pat, UnOp,
+    Arm, Attribute, BinOp, ExprBinary, ExprLit, ExprUnary, ItemFn, ItemMod, Lit, Meta, Pat, UnOp,
 };
 
 /// One change to one file.
@@ -172,10 +172,21 @@ impl<'ast> Visit<'ast> for Finder {
         }
     }
 
+    fn visit_arm(&mut self, node: &'ast Arm) {
+        if !is_test(&node.attrs) {
+            visit::visit_arm(self, node);
+        }
+    }
+
     fn visit_attribute(&mut self, _: &'ast Attribute) {}
 
     // `true =>` made `false =>` is a second arm for the same value, not a mutant.
-    fn visit_pat(&mut self, _: &'ast Pat) {}
+    // The `if` of an arm is code, though syn has it in the pattern.
+    fn visit_pat(&mut self, node: &'ast Pat) {
+        if let Pat::Guard(guarded) = node {
+            self.visit_expr(&guarded.guard);
+        }
+    }
 }
 
 fn swapped(op: &BinOp) -> Option<(&'static str, &'static str)> {
@@ -201,7 +212,7 @@ fn swapped(op: &BinOp) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Whether an item is `#[cfg(test)]`, `#[test]`, or a test of another harness.
+/// Whether an item or match arm is `#[cfg(test)]`, `#[test]`, or a test of another harness.
 // shortcut: `cfg(all(test, ..))` is not recognised; parse the predicate when a project needs it.
 fn is_test(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
@@ -241,6 +252,14 @@ mod tests {
                 "src/lib.rs:2:32 replace `true` with `false`",
             ]
         );
+    }
+
+    #[test]
+    fn finds_the_guard_of_a_match_arm_but_not_its_pattern() {
+        let source = "fn f(a: i32, b: bool) -> i32 {\n    match (a, b) {\n        \
+                      (0, true) if a < 3 => 1,\n        #[cfg(test)]\n        \
+                      _ if a > 9 => 1 + 1,\n        _ => 2,\n    }\n}\n";
+        assert_eq!(shown(source), ["src/lib.rs:3:24 replace `<` with `<=`"]);
     }
 
     #[test]

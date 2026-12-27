@@ -1,0 +1,9 @@
+# What `mutfork run` uses for this project. Options on the command line win.
+
+# Installs, starts, migrates and fills PostgreSQL in the source VM, once. Every
+# fork begins with that same server running and its data in memory.
+setup = "sh setup.sh"
+
+# Seconds. In the live runs the tests took 3 at `-j 1` and 4.5 at `-j 4`, as a
+# median. The rest is for a slower host.
+timeout = 20

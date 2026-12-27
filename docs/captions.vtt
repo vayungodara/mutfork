@@ -1,0 +1,42 @@
+WEBVTT
+
+00:00.300 --> 00:03.700
+Mutation testing breaks your code
+to see if your tests notice.
+
+00:04.600 --> 00:08.600
+Mutfork fills a real Redis in one VM,
+then captures it live.
+
+00:09.000 --> 00:12.000
+Every mutant gets its own live fork
+of that VM.
+
+00:12.900 --> 00:16.100
+Redis is already running in there,
+and it's already full.
+
+00:17.200 --> 00:20.100
+When a mutant is done, its VM is removed.
+
+00:21.800 --> 00:23.900
+Three mutants got past the tests.
+
+00:25.000 --> 00:27.900
+One did because nothing tests
+a transfer of zero.
+
+00:28.400 --> 00:30.500
+The forks are the thin blue edges.
+
+00:31.500 --> 00:34.800
+The orange is compiling,
+and eight at once gets slow.
+
+00:35.300 --> 00:40.100
+Four at once was fastest here,
+2.17 times as fast as one.
+
+00:40.800 --> 00:43.800
+The check for another fork's data
+never failed.

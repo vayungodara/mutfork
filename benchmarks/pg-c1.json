@@ -1,0 +1,674 @@
+{
+  "control": {
+    "build_ms": 1762.7,
+    "cleanup_ms": 252.9,
+    "fork_ms": 142.8,
+    "started_ms": 0.0,
+    "test_ms": 2866.6,
+    "total_ms": 5025.0
+  },
+  "fork_latency": {
+    "count": 26,
+    "max_ms": 162.4,
+    "mean_ms": 138.8,
+    "p50_ms": 138.4,
+    "p95_ms": 157.8
+  },
+  "mutants": [
+    {
+      "column": 14,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 49,
+      "original": ">=",
+      "outcome": "survived",
+      "replacement": ">",
+      "timing": {
+        "build_ms": 1985.0,
+        "cleanup_ms": 283.8,
+        "fork_ms": 132.4,
+        "started_ms": 0.1,
+        "test_ms": 3128.8,
+        "total_ms": 5530.0
+      },
+      "worker": 0
+    },
+    {
+      "column": 22,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back",
+        "an_order_sets_goods_aside_and_is_paid_once",
+        "big_orders_ship_free_and_many_of_one_cost_less"
+      ],
+      "line": 54,
+      "original": "*",
+      "outcome": "killed",
+      "replacement": "/",
+      "timing": {
+        "build_ms": 1907.5,
+        "cleanup_ms": 269.2,
+        "fork_ms": 149.9,
+        "started_ms": 5530.1,
+        "test_ms": 3206.3,
+        "total_ms": 5532.9
+      },
+      "worker": 0
+    },
+    {
+      "column": 17,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 55,
+      "original": ">=",
+      "outcome": "survived",
+      "replacement": ">",
+      "timing": {
+        "build_ms": 1998.4,
+        "cleanup_ms": 261.6,
+        "fork_ms": 141.7,
+        "started_ms": 11063.1,
+        "test_ms": 2717.4,
+        "total_ms": 5119.2
+      },
+      "worker": 0
+    },
+    {
+      "column": 14,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "big_orders_ship_free_and_many_of_one_cost_less"
+      ],
+      "line": 56,
+      "original": "-",
+      "outcome": "killed",
+      "replacement": "+",
+      "timing": {
+        "build_ms": 1945.2,
+        "cleanup_ms": 306.0,
+        "fork_ms": 134.4,
+        "started_ms": 16182.4,
+        "test_ms": 3003.9,
+        "total_ms": 5389.6
+      },
+      "worker": 0
+    },
+    {
+      "column": 21,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back",
+        "big_orders_ship_free_and_many_of_one_cost_less"
+      ],
+      "line": 56,
+      "original": "/",
+      "outcome": "killed",
+      "replacement": "*",
+      "timing": {
+        "build_ms": 1890.9,
+        "cleanup_ms": 303.5,
+        "fork_ms": 144.2,
+        "started_ms": 21572.0,
+        "test_ms": 3125.4,
+        "total_ms": 5464.0
+      },
+      "worker": 0
+    },
+    {
+      "column": 29,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "an_order_that_cannot_be_filled_leaves_nothing_behind"
+      ],
+      "line": 96,
+      "original": "||",
+      "outcome": "killed",
+      "replacement": "&&",
+      "timing": {
+        "build_ms": 2147.5,
+        "cleanup_ms": 253.2,
+        "fork_ms": 144.6,
+        "started_ms": 27036.0,
+        "test_ms": 2844.2,
+        "total_ms": 5389.5
+      },
+      "worker": 0
+    },
+    {
+      "column": 75,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "an_order_that_cannot_be_filled_leaves_nothing_behind"
+      ],
+      "line": 96,
+      "original": "<=",
+      "outcome": "killed",
+      "replacement": "<",
+      "timing": {
+        "build_ms": 2088.1,
+        "cleanup_ms": 270.2,
+        "fork_ms": 136.2,
+        "started_ms": 32425.6,
+        "test_ms": 3001.3,
+        "total_ms": 5495.9
+      },
+      "worker": 0
+    },
+    {
+      "column": 26,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "eight_buyers_race_for_the_last_three"
+      ],
+      "line": 127,
+      "original": "<",
+      "outcome": "killed",
+      "replacement": "<=",
+      "timing": {
+        "build_ms": 1988.1,
+        "cleanup_ms": 258.3,
+        "fork_ms": 133.2,
+        "started_ms": 37921.6,
+        "test_ms": 3122.0,
+        "total_ms": 5501.7
+      },
+      "worker": 0
+    },
+    {
+      "column": 41,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_request_sent_twice_is_one_order",
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back",
+        "an_order_sets_goods_aside_and_is_paid_once",
+        "eight_buyers_race_for_the_last_three"
+      ],
+      "line": 132,
+      "original": "-",
+      "outcome": "killed",
+      "replacement": "+",
+      "timing": {
+        "build_ms": 2217.9,
+        "cleanup_ms": 275.6,
+        "fork_ms": 149.7,
+        "started_ms": 43423.3,
+        "test_ms": 3030.5,
+        "total_ms": 5673.8
+      },
+      "worker": 0
+    },
+    {
+      "column": 23,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back",
+        "an_order_sets_goods_aside_and_is_paid_once",
+        "a_request_sent_twice_is_one_order",
+        "eight_buyers_race_for_the_last_three"
+      ],
+      "line": 140,
+      "original": "+=",
+      "outcome": "killed",
+      "replacement": "-=",
+      "timing": {
+        "build_ms": 2011.6,
+        "cleanup_ms": 244.7,
+        "fork_ms": 148.5,
+        "started_ms": 49097.1,
+        "test_ms": 2979.0,
+        "total_ms": 5383.8
+      },
+      "worker": 0
+    },
+    {
+      "column": 31,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "an_order_sets_goods_aside_and_is_paid_once"
+      ],
+      "line": 142,
+      "original": "+",
+      "outcome": "killed",
+      "replacement": "-",
+      "timing": {
+        "build_ms": 2119.6,
+        "cleanup_ms": 284.2,
+        "fork_ms": 147.6,
+        "started_ms": 54480.9,
+        "test_ms": 2551.6,
+        "total_ms": 5103.1
+      },
+      "worker": 0
+    },
+    {
+      "column": 31,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back",
+        "an_order_sets_goods_aside_and_is_paid_once"
+      ],
+      "line": 155,
+      "original": "!=",
+      "outcome": "killed",
+      "replacement": "==",
+      "timing": {
+        "build_ms": 1956.1,
+        "cleanup_ms": 277.8,
+        "fork_ms": 160.0,
+        "started_ms": 59584.0,
+        "test_ms": 3081.4,
+        "total_ms": 5475.2
+      },
+      "worker": 0
+    },
+    {
+      "column": 44,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "an_order_sets_goods_aside_and_is_paid_once"
+      ],
+      "line": 155,
+      "original": "||",
+      "outcome": "killed",
+      "replacement": "&&",
+      "timing": {
+        "build_ms": 2049.7,
+        "cleanup_ms": 287.9,
+        "fork_ms": 162.4,
+        "started_ms": 65059.3,
+        "test_ms": 2971.0,
+        "total_ms": 5471.1
+      },
+      "worker": 0
+    },
+    {
+      "column": 61,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back",
+        "an_order_sets_goods_aside_and_is_paid_once"
+      ],
+      "line": 155,
+      "original": "!=",
+      "outcome": "killed",
+      "replacement": "==",
+      "timing": {
+        "build_ms": 2007.8,
+        "cleanup_ms": 287.5,
+        "fork_ms": 124.9,
+        "started_ms": 70530.4,
+        "test_ms": 2670.3,
+        "total_ms": 5090.4
+      },
+      "worker": 0
+    },
+    {
+      "column": 29,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 179,
+      "original": "-",
+      "outcome": "killed",
+      "replacement": "+",
+      "timing": {
+        "build_ms": 2237.9,
+        "cleanup_ms": 290.8,
+        "fork_ms": 123.0,
+        "started_ms": 75620.9,
+        "test_ms": 2720.9,
+        "total_ms": 5372.7
+      },
+      "worker": 0
+    },
+    {
+      "column": 21,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 180,
+      "original": "<",
+      "outcome": "killed",
+      "replacement": "<=",
+      "timing": {
+        "build_ms": 2139.6,
+        "cleanup_ms": 251.8,
+        "fork_ms": 133.0,
+        "started_ms": 80993.6,
+        "test_ms": 2645.3,
+        "total_ms": 5169.6
+      },
+      "worker": 0
+    },
+    {
+      "column": 25,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 180,
+      "original": "||",
+      "outcome": "killed",
+      "replacement": "&&",
+      "timing": {
+        "build_ms": 1912.9,
+        "cleanup_ms": 292.0,
+        "fork_ms": 125.4,
+        "started_ms": 86163.3,
+        "test_ms": 2984.1,
+        "total_ms": 5314.4
+      },
+      "worker": 0
+    },
+    {
+      "column": 35,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 180,
+      "original": "<=",
+      "outcome": "killed",
+      "replacement": "<",
+      "timing": {
+        "build_ms": 1955.8,
+        "cleanup_ms": 300.6,
+        "fork_ms": 123.5,
+        "started_ms": 91477.7,
+        "test_ms": 2741.4,
+        "total_ms": 5121.3
+      },
+      "worker": 0
+    },
+    {
+      "column": 40,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 180,
+      "original": "||",
+      "outcome": "killed",
+      "replacement": "&&",
+      "timing": {
+        "build_ms": 1837.8,
+        "cleanup_ms": 250.0,
+        "fork_ms": 141.6,
+        "started_ms": 96599.1,
+        "test_ms": 3127.1,
+        "total_ms": 5356.4
+      },
+      "worker": 0
+    },
+    {
+      "column": 50,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 180,
+      "original": ">",
+      "outcome": "killed",
+      "replacement": ">=",
+      "timing": {
+        "build_ms": 2182.9,
+        "cleanup_ms": 331.1,
+        "fork_ms": 118.0,
+        "started_ms": 101955.6,
+        "test_ms": 2787.4,
+        "total_ms": 5419.4
+      },
+      "worker": 0
+    },
+    {
+      "column": 57,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 180,
+      "original": "||",
+      "outcome": "killed",
+      "replacement": "&&",
+      "timing": {
+        "build_ms": 1999.2,
+        "cleanup_ms": 299.6,
+        "fork_ms": 151.0,
+        "started_ms": 107375.1,
+        "test_ms": 2678.2,
+        "total_ms": 5128.0
+      },
+      "worker": 0
+    },
+    {
+      "column": 65,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [],
+      "line": 180,
+      "original": ">",
+      "outcome": "survived",
+      "replacement": ">=",
+      "timing": {
+        "build_ms": 2250.4,
+        "cleanup_ms": 282.7,
+        "fork_ms": 134.3,
+        "started_ms": 112503.2,
+        "test_ms": 3033.8,
+        "total_ms": 5701.2
+      },
+      "worker": 0
+    },
+    {
+      "column": 48,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 184,
+      "original": "+",
+      "outcome": "killed",
+      "replacement": "-",
+      "timing": {
+        "build_ms": 2028.0,
+        "cleanup_ms": 269.8,
+        "fork_ms": 144.0,
+        "started_ms": 118204.4,
+        "test_ms": 3169.6,
+        "total_ms": 5611.4
+      },
+      "worker": 0
+    },
+    {
+      "column": 23,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "a_refund_has_limits_and_a_full_one_puts_the_goods_back"
+      ],
+      "line": 185,
+      "original": "==",
+      "outcome": "killed",
+      "replacement": "!=",
+      "timing": {
+        "build_ms": 2067.4,
+        "cleanup_ms": 267.8,
+        "fork_ms": 130.8,
+        "started_ms": 123815.9,
+        "test_ms": 2856.0,
+        "total_ms": 5322.0
+      },
+      "worker": 0
+    },
+    {
+      "column": 22,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "old_orders_leave_the_live_tables_with_all_they_have"
+      ],
+      "line": 226,
+      "original": "+=",
+      "outcome": "killed",
+      "replacement": "-=",
+      "timing": {
+        "build_ms": 1952.4,
+        "cleanup_ms": 238.8,
+        "fork_ms": 140.6,
+        "started_ms": 129137.9,
+        "test_ms": 3164.4,
+        "total_ms": 5496.2
+      },
+      "worker": 0
+    },
+    {
+      "column": 22,
+      "error": null,
+      "file": "src/lib.rs",
+      "killed_by": [
+        "old_orders_leave_the_live_tables_with_all_they_have"
+      ],
+      "line": 227,
+      "original": "<",
+      "outcome": "killed",
+      "replacement": "<=",
+      "timing": {
+        "build_ms": 1794.2,
+        "cleanup_ms": 229.3,
+        "fork_ms": 134.5,
+        "started_ms": 134634.1,
+        "test_ms": 1430.3,
+        "total_ms": 3588.3
+      },
+      "worker": 0
+    }
+  ],
+  "mutfork": "0.1.0",
+  "prepare": {
+    "boot_ms": 31700.4,
+    "build_ms": 3194.6,
+    "capture_ms": 3200.6,
+    "setup_ms": 31383.2
+  },
+  "run": {
+    "build": "cargo test --offline --no-run",
+    "concurrency": 1,
+    "cpus": 2,
+    "id": "6b305925x6897",
+    "image": "docker.io/library/rust:1-slim",
+    "memory": "2G",
+    "project": "postgres-orders",
+    "setup": "sh setup.sh",
+    "started_unix": 1798330661,
+    "test": "cargo test --offline",
+    "timeout_ms": 20000.0
+  },
+  "schema": 1,
+  "summary": {
+    "error": 0,
+    "killed": 23,
+    "leaked": 0,
+    "mutants": 26,
+    "score": 0.8846153846153846,
+    "survived": 3,
+    "timeout": 0,
+    "unviable": 0
+  },
+  "survivors": [
+    {
+      "column": 14,
+      "diff": {
+        "after": [
+          "}",
+          "",
+          "/// What this many of a product cost together."
+        ],
+        "before": [
+          "",
+          "/// What it costs to ship goods for this many cents.",
+          "pub fn shipping(goods: i64) -> i64 {"
+        ],
+        "first_line": 46,
+        "mutated": "    if goods > FREE_SHIPPING { 0 } else { SHIPPING }",
+        "original": "    if goods >= FREE_SHIPPING { 0 } else { SHIPPING }"
+      },
+      "file": "src/lib.rs",
+      "line": 49,
+      "original": ">=",
+      "replacement": ">"
+    },
+    {
+      "column": 17,
+      "diff": {
+        "after": [
+          "        full - full / 10",
+          "    } else {",
+          "        full"
+        ],
+        "before": [
+          "/// What this many of a product cost together.",
+          "pub fn cost(price: i64, quantity: i64) -> i64 {",
+          "    let full = price * quantity;"
+        ],
+        "first_line": 52,
+        "mutated": "    if quantity > BULK {",
+        "original": "    if quantity >= BULK {"
+      },
+      "file": "src/lib.rs",
+      "line": 55,
+      "original": ">=",
+      "replacement": ">"
+    },
+    {
+      "column": 65,
+      "diff": {
+        "after": [
+          "                return Err(Error::Refused);",
+          "            }",
+          "            let sql = \"UPDATE payments SET refunded_cents = $2 WHERE order_id = $1\";"
+        ],
+        "before": [
+          "            let found = found.first().ok_or(Error::Refused)?;",
+          "            let (paid, refunded, days) = (found.int(0)?, found.int(1)?, found.int(2)?);",
+          "            let left = paid - refunded;"
+        ],
+        "first_line": 177,
+        "mutated": "            if days < 0 || amount <= 0 || amount > left || days >= RETURN_DAYS {",
+        "original": "            if days < 0 || amount <= 0 || amount > left || days > RETURN_DAYS {"
+      },
+      "file": "src/lib.rs",
+      "line": 180,
+      "original": ">",
+      "replacement": ">="
+    }
+  ],
+  "timing": {
+    "sequential_ms": 138221.1,
+    "speedup": 1.0,
+    "wall_ms": 138222.5
+  }
+}
