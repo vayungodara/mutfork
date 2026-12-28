@@ -1,0 +1,57 @@
+# The cluster the live runs were made on: Virtax on ONE host, which is control
+# node, worker and ingress node at once. Every address and name in this file is
+# a placeholder from the ranges kept for documentation (RFC 5737). Put in your
+# own where a line says CHANGE, five values in all, then, from the computer that
+# keeps the cluster's state:
+#
+#   ./virtax-install up cluster.toml --dry-run   # checks the file, reaches no host
+#   ./virtax-install up cluster.toml
+#
+# The host needs x86-64 or arm64 Linux of kernel 6.17 or later with KVM, and an
+# ssh user with passwordless sudo: https://docs.virtax.dev/setup/install/one-server.md
+#
+# virtax-install keeps the cluster's keys and the operator's API key in
+# `.virtax-state/` beside this file. Never commit that directory.
+
+[release]
+url = "https://storage.googleapis.com/virtax-releases"
+# The release that the `virtax` crate in Cargo.toml comes from. Keep them alike.
+version = "0.1.25"
+
+[cluster]
+# CHANGE: how you reach the host by ssh.
+ssh = "ubuntu@192.0.2.10"
+# CHANGE: the host's address, as `ip -br -4 addr` shows it there.
+at = "192.0.2.10"
+# Machines look names up here. The examples install packages, so they need it.
+name_servers = ["1.1.1.1", "8.8.8.8"]
+
+[[cluster.ranges]]
+name = "ports"
+use = "ports"
+blocks = ["192.0.2.10/32"] # CHANGE: the host's address
+only = [{ from = 30000, to = 32767 }]
+
+[[cluster.ranges]]
+name = "hosts"
+use = "hosts"
+blocks = ["192.0.2.10/32"] # CHANGE: the host's address
+
+[cluster.worker]
+# CHANGE: the network card that `ip route get 1.1.1.1` names on the host.
+outside = "eth0"
+
+[[control]]
+name = "ctl-0"
+
+[[worker]]
+name = "worker-0"
+
+# One file on the host holds every disk, so this cluster has one worker for good.
+[worker.storage.pools.local]
+file = "/var/lib/virtax/pool.img"
+size = "64GiB"
+
+[[ingress]]
+name = "ingress-0"
+addresses = ["192.0.2.10"] # CHANGE: the host's address

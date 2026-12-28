@@ -71,15 +71,18 @@ fn figures(report: &Report) -> String {
         ),
         None => figure("Fork latency, p50", "none", "no fork ran"),
     }
-    figure(
-        "Speedup",
-        &format!("{:.2}×", report.speedup()),
-        &format!(
-            "{} of mutant time in {} of wall clock",
-            human(report.sequential()),
-            human(report.wall)
+    match (report.speedup(), report.baseline) {
+        (Some(times), Some(baseline)) => figure(
+            "Wall-clock speedup",
+            &format!("{times:.2}×"),
+            &format!("{} against {}", human(report.wall), human(baseline)),
         ),
-    );
+        _ => figure(
+            "Wall clock",
+            &human(report.wall),
+            &format!("all mutants, {} at a time", report.config.concurrency),
+        ),
+    }
     figure(
         "Prepared once",
         &human(report.prepared_once()),
@@ -398,9 +401,10 @@ fn footer(report: &Report) -> String {
             env!("CARGO_PKG_VERSION")
         ),
     );
-    html + "</dl>\n<p>The speedup is every mutant's own time added up, over the wall clock. \
-            Forks that run together share the processors, so to compare two levels of concurrency, \
-            compare the wall clocks of two runs.</p>\n</footer>\n"
+    html + "</dl>\n<p>A speedup here is always one run's wall clock against another's. The \
+            mutants' own times are not added up for it: forks that run together share the \
+            processors, so each takes longer, and the sum would count that as work done.</p>\n\
+            </footer>\n"
 }
 
 /// Text made safe for an element or a quoted attribute.
@@ -430,7 +434,7 @@ mod tests {
         for part in [
             "<dt>Mutation score</dt><dd>66.7%</dd><dd>2 of 3 viable mutants noticed</dd>",
             "<dt>Fork latency, p50</dt><dd>250 ms</dd><dd>p95 385 ms, max 400 ms</dd>",
-            "<dt>Speedup</dt><dd>2.00×</dd>",
+            "<dt>Wall clock</dt><dd>2.5 s</dd><dd>all mutants, 2 at a time</dd>",
             "<dt>Left on the cluster</dt><dd>0</dd>",
             "<h2>Surviving mutants</h2>",
             "<h2>Fork latency</h2>",
@@ -442,6 +446,15 @@ mod tests {
         for remote in ["http://", "https://", "src=", "@import", "url("] {
             assert!(!page.contains(remote), "the page asks for {remote}");
         }
+    }
+
+    #[test]
+    fn a_speedup_is_shown_only_against_another_run() {
+        let mut report = sample();
+        assert!(!page(&report).contains("speedup</dt>"));
+        report.baseline = Some(Duration::from_secs(4));
+        let shown = "<dt>Wall-clock speedup</dt><dd>1.60×</dd><dd>2.5 s against 4.0 s</dd>";
+        assert!(page(&report).contains(shown));
     }
 
     #[test]

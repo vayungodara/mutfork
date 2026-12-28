@@ -105,6 +105,8 @@ pub struct Report {
     /// How many things the run left on the cluster, or `None` when the cluster
     /// did not say.
     pub leaked: Option<usize>,
+    /// The wall clock of the run this one is compared with, usually at `-j 1`.
+    pub baseline: Option<Duration>,
 }
 
 /// How long forks took to start.
@@ -198,8 +200,17 @@ impl Report {
         self.tested.iter().map(|one| one.timing.total).sum()
     }
 
-    /// How many times shorter the wall clock was than the mutants' own times.
-    pub fn speedup(&self) -> f64 {
+    /// How many times shorter the wall clock was than that of the run this one
+    /// is compared with, or `None` without one: a run alone has no speedup.
+    pub fn speedup(&self) -> Option<f64> {
+        let wall = self.wall.as_secs_f64();
+        let baseline = self.baseline.filter(|_| wall > 0.0)?;
+        Some(baseline.as_secs_f64() / wall)
+    }
+
+    /// How many mutants were under way at once, on average. It is no speedup:
+    /// on a crowded host each of them takes longer, and this counts that as work.
+    pub fn in_flight(&self) -> f64 {
         let wall = self.wall.as_secs_f64();
         if wall > 0.0 {
             self.sequential().as_secs_f64() / wall
@@ -221,7 +232,7 @@ impl Report {
         let config = &self.config;
         let started = self.started.duration_since(SystemTime::UNIX_EPOCH);
         json!({
-            "schema": 1,
+            "schema": 2,
             "mutfork": env!("CARGO_PKG_VERSION"),
             "run": {
                 "id": config.run,
@@ -263,7 +274,9 @@ impl Report {
             "timing": {
                 "wall_ms": millis(self.wall),
                 "sequential_ms": millis(self.sequential()),
-                "speedup": round(self.speedup(), 100.0),
+                "in_flight": round(self.in_flight(), 100.0),
+                "baseline_wall_ms": self.baseline.map(millis),
+                "speedup": self.speedup().map(|times| round(times, 100.0)),
             },
             "survivors": self.survivors().map(survivor_json).collect::<Vec<_>>(),
             "mutants": self.tested.iter().map(tested_json).collect::<Vec<_>>(),
@@ -380,8 +393,21 @@ impl fmt::Display for Report {
             )?;
         }
         row("wall clock", human(self.wall))?;
-        row("sequential sum", human(self.sequential()))?;
-        row("speedup", format!("{:.2}x", self.speedup()))?;
+        if let (Some(times), Some(baseline)) = (self.speedup(), self.baseline) {
+            let against = human(baseline);
+            row(
+                "speedup",
+                format!("{times:.2}x, wall clock against {against}"),
+            )?;
+        }
+        row(
+            "mutant time",
+            format!(
+                "{}, {:.2} in flight on average",
+                human(self.sequential()),
+                self.in_flight()
+            ),
+        )?;
         row(
             "prepared once",
             format!(
@@ -487,6 +513,7 @@ pub(crate) mod tests {
                 .collect(),
             wall: ms(2_500),
             leaked: Some(0),
+            baseline: None,
         }
     }
 
@@ -508,12 +535,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn speedup_is_the_mutants_own_time_over_the_wall_clock() {
+    fn a_speedup_is_wall_clock_against_wall_clock_and_needs_another_run() {
         let mut report = sample();
         assert_eq!(report.sequential(), ms(5_000));
-        assert_eq!(report.speedup(), 2.0);
+        assert_eq!(report.in_flight(), 2.0);
+        assert_eq!(report.speedup(), None, "it was compared with nothing");
+        report.baseline = Some(ms(4_000));
+        assert_eq!(report.speedup(), Some(1.6), "not the 2.0 in flight");
+        assert_eq!(report.json()["timing"]["speedup"], 1.6);
+        assert!(
+            report
+                .to_string()
+                .contains("1.60x, wall clock against 4.0 s")
+        );
         report.wall = Duration::ZERO;
-        assert_eq!(report.speedup(), 1.0, "no division by nothing");
+        assert_eq!((report.in_flight(), report.speedup()), (1.0, None));
     }
 
     #[test]
@@ -560,7 +596,10 @@ pub(crate) mod tests {
         );
         assert_eq!(
             json["timing"],
-            json!({"wall_ms": 2500.0, "sequential_ms": 5000.0, "speedup": 2.0})
+            json!({
+                "wall_ms": 2500.0, "sequential_ms": 5000.0, "in_flight": 2.0,
+                "baseline_wall_ms": null, "speedup": null,
+            })
         );
         assert_eq!(
             json["survivors"],
@@ -591,8 +630,7 @@ pub(crate) mod tests {
             "  mutation score  66.7% (2 of 3 noticed)",
             "  fork latency    p50 250 ms, p95 385 ms, max 400 ms (4 forks)",
             "  wall clock      2.5 s",
-            "  sequential sum  5.0 s",
-            "  speedup         2.00x",
+            "  mutant time     5.0 s, 2.00 in flight on average",
             "  left behind     0",
             "  src/lib.rs:3:11 replace `<` with `<=`",
             "    - a + b < 3 && !(a == b)",

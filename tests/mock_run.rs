@@ -214,12 +214,12 @@ fn times_add_up_and_forks_side_by_side_beat_the_clock() {
             assert!(timing.started + timing.total <= report.wall, "{timing:?}");
         }
     }
-    // One worker is never ahead of the clock; five are, by up to five times.
-    assert!(one.speedup() <= 1.0, "{}", one.speedup());
+    // One worker has one mutant under way at most, and five have up to five.
+    assert!(one.in_flight() <= 1.0, "{}", one.in_flight());
     assert!(
-        five.speedup() > 2.0 && five.speedup() <= 5.0,
+        five.in_flight() > 2.0 && five.in_flight() <= 5.0,
         "{}",
-        five.speedup()
+        five.in_flight()
     );
     assert!(five.wall < one.wall);
 }

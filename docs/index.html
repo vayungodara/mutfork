@@ -294,7 +294,8 @@ footer { padding-block: 0 40px; background: var(--sky); }
 <div class="notes">
 <p><b>Each setting ran once.</b> There is no spread between runs, and only 15 or 26 forks stand behind each p95.</p>
 <p><b><code>-j 8</code> was slower than <code>-j 4</code>.</b> Eight VMs ask for 16 vCPUs on a host that has 8. PostgreSQL was not run at <code>-j 8</code>.</p>
-<p><b>The reports show a higher speedup</b>: 3.67×, 5.91× and 3.83×. They add up every mutant's own time, which flatters a crowded host. This page divides wall clock by wall clock.</p>
+<p><b>A speedup here is wall clock against wall clock</b>: the <code>-j 1</code> run divided by the other, on the same database. The reports show the same number.</p>
+<p><b>Not every fork is below 200&nbsp;ms.</b> The median is, at <code>-j 4</code>. One fork in twenty took longer than the p95 above.</p>
 </div>
 </section>
 

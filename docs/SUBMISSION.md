@@ -20,6 +20,7 @@ It ran live on two real databases, on Virtax 0.1.21 and one 8 vCPU server:
 | Mutants | 15 | 26 |
 | Boot, fill and build, once | 41.0 s | 63.3 s |
 | Fork latency, p50 | 161.6 ms | 133.2 ms |
+| Fork latency, p95 | 256.3 ms | 223.8 ms |
 | All mutants, one at a time | 40.7 s | 138.2 s |
 | All mutants, four at a time | 18.8 s | 60.2 s |
 | Speedup, wall clock | 2.17× | 2.29× |

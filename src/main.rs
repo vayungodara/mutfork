@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -22,7 +22,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Sub {
     /// Test every mutant of a Rust project in a fork of one running VM
-    Run(Run),
+    Run(Box<Run>),
     /// List the mutants of a Rust project, without a cluster
     Mutants {
         /// The project's directory
@@ -42,6 +42,9 @@ struct Run {
     /// Write the whole report to this file, as one HTML page
     #[arg(long, value_name = "PATH")]
     html: Option<PathBuf>,
+    /// The JSON report of a run to state the speedup over, usually at -j 1
+    #[arg(long, value_name = "PATH")]
+    baseline: Option<PathBuf>,
     #[command(flatten)]
     settings: Settings,
     #[command(flatten)]
@@ -94,9 +97,11 @@ fn main() -> Result<ExitCode> {
             for path in [&run.json, &run.html].into_iter().flatten() {
                 make_directory(path)?;
             }
+            let baseline = run.baseline.as_deref().map(wall_of).transpose()?;
             let settings = run.settings.or(Settings::load(&run.project)?);
             let config = settings.config(run_id()?);
-            let report = runner::run(&run.cluster.connect()?, &run.project, &config)?;
+            let mut report = runner::run(&run.cluster.connect()?, &run.project, &config)?;
+            report.baseline = baseline;
             println!("\n{report}");
             if let Some(path) = &run.json {
                 write(path, &format!("{:#}\n", report.json()))?;
@@ -131,6 +136,16 @@ fn main() -> Result<ExitCode> {
 fn run_id() -> Result<String> {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
     Ok(format!("{:x}x{:x}", now.as_secs(), process::id()))
+}
+
+/// The wall clock of an earlier run, from its JSON report.
+fn wall_of(path: &Path) -> Result<Duration> {
+    let text = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let report: serde_json::Value =
+        serde_json::from_slice(&text).with_context(|| format!("{} is no JSON", path.display()))?;
+    let wall = report["timing"]["wall_ms"].as_f64();
+    let wall = wall.with_context(|| format!("{} is no report of mutfork", path.display()))?;
+    Ok(Duration::from_secs_f64(wall / 1000.0))
 }
 
 fn make_directory(file: &Path) -> Result<()> {

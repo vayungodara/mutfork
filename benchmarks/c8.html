@@ -196,7 +196,7 @@ footer dd { margin: 0; overflow-wrap: anywhere; }
 <dl class="figures">
 <div><dt>Mutation score</dt><dd>78.6%</dd><dd>11 of 14 viable mutants noticed</dd></div>
 <div><dt>Fork latency, p50</dt><dd>339 ms</dd><dd>p95 467 ms, max 533 ms</dd></div>
-<div><dt>Speedup</dt><dd>5.91×</dd><dd>134.5 s of mutant time in 22.8 s of wall clock</dd></div>
+<div><dt>Wall-clock speedup</dt><dd>1.79×</dd><dd>22.8 s against 40.7 s</dd></div>
 <div><dt>Prepared once</dt><dd>42.0 s</dd><dd>boot, setup and build, then reused by 15 forks</dd></div>
 <div><dt>Left on the cluster</dt><dd>0</dd><dd>VMs, disks, points and networks</dd></div>
 </dl>
@@ -422,7 +422,7 @@ cleanup 270 ms" style="left:48.232%;width:30.280%"><i class="fork" style="flex-g
 <dt>Tests</dt><dd><code>cargo test --offline</code>, given 5.0 s</dd>
 <dt>Run</dt><dd><code>6b304867x5db6</code>, mutfork 0.1.0</dd>
 </dl>
-<p>The speedup is every mutant's own time added up, over the wall clock. Forks that run together share the processors, so to compare two levels of concurrency, compare the wall clocks of two runs.</p>
+<p>A speedup here is always one run's wall clock against another's. The mutants' own times are not added up for it: forks that run together share the processors, so each takes longer, and the sum would count that as work done.</p>
 </footer>
 </main>
 <div id="tip" role="status" hidden></div>

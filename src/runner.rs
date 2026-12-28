@@ -96,6 +96,7 @@ fn measure(
         tested,
         wall: first.elapsed(),
         leaked: None,
+        baseline: None,
     })
 }
 

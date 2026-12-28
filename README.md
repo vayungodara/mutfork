@@ -38,7 +38,9 @@ Virtax 0.1.21 ran on one host with 8 vCPUs and 32 GiB. Each VM had 2 vCPUs and 2
 
 **`-j 8` is slower than `-j 4` for Redis.** Eight forks run eight `rustc` builds and eight Redis servers in VMs that ask for 16 vCPUs, next to Virtax itself, on a host that has 8. The median build goes from 3.7 s to 7.0 s, and that costs more than the extra forks gain. Of the three settings measured, `-j 4` is the sweet spot for this host. PostgreSQL was not run at `-j 8`.
 
-**The speedup is wall clock against wall clock.** The reports also show a `speedup`: for Redis 3.67× at `-j 4` and 5.91× at `-j 8`, for PostgreSQL 3.83× at `-j 4`. That number is all the mutants' own times added up, divided by the wall clock. It flatters a crowded host, because a slow build counts as work done. The table divides the `-j 1` wall clock by that of the other run on the same database. The one-time preparation is not part of either.
+**The speedup is wall clock against wall clock.** It is the `-j 1` wall clock divided by that of the other run on the same database, without the one-time preparation. The HTML reports show the same number. The `speedup` in the five JSON files is an older, different one, and is no speedup over `-j 1`: it adds up the mutants' own times, which flatters a crowded host because a slow build counts as work done. mutfork now calls that `in_flight`, and gives a `speedup` only with `--baseline`.
+
+**Not every fork is below 200 ms.** At `-j 4` the median fork ran after 161.6 ms (Redis) and 133.2 ms (PostgreSQL). The p95 is 256.3 ms and 223.8 ms, and the slowest forks took 298.6 ms and 276.7 ms.
 
 **The Redis runs are older than one fix.** mutfork did not mutate the `if` of a match arm then. With the fix, the ledger still has the same 15 mutants.
 
@@ -168,14 +170,16 @@ Only things tagged `mutfork` whose name starts with `mutfork-` are touched.
 ### Reproduce the numbers
 
 ```bash
+key=~/.config/virtax/api-key
 for n in 1 4 8; do
-  mutfork run examples/stateful-ledger -j $n \
-    --api-key-file ~/.config/virtax/api-key \
+  [ $n = 1 ] || over="--baseline reports/c1.json"
+  mutfork run examples/stateful-ledger -j $n --api-key-file $key ${over:-} \
     --json reports/c$n.json --html reports/c$n.html
 done
+unset over
 for n in 1 4; do
-  mutfork run examples/postgres-orders -j $n \
-    --api-key-file ~/.config/virtax/api-key \
+  [ $n = 1 ] || over="--baseline reports/pg-c1.json"
+  mutfork run examples/postgres-orders -j $n --api-key-file $key ${over:-} \
     --json reports/pg-c$n.json --html reports/pg-c$n.html
 done
 ```
@@ -221,7 +225,7 @@ The summary is always printed. `--json PATH` and `--html PATH` write the whole r
 | `summary` | A count for each outcome, `score` from 0 to 1, and `leaked`: things left on the cluster |
 | `prepare`, `control` | The work done once, and the fork without a mutation |
 | `fork_latency` | `p50_ms`, `p95_ms`, `max_ms` and `mean_ms`, from asking for the disk copy until the fork runs |
-| `timing` | `wall_ms`, `sequential_ms` and `speedup`, which is the second divided by the first |
+| `timing` | `wall_ms`; `speedup`, the wall clock of the `--baseline` run divided by it, or `null` without one; `sequential_ms`, the mutants' own times added up; and `in_flight`, how many were under way at once on average |
 | `survivors` | Each surviving mutant with the line before and after, and three lines around it |
 | `mutants` | Each mutant with its outcome, the tests that failed, and the time of each step |
 
