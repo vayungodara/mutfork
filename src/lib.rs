@@ -9,6 +9,6 @@ pub mod mutate;
 pub mod project;
 pub mod report;
 pub mod runner;
+pub mod sdk;
 pub mod settings;
 pub mod virtax;
-pub mod vx;

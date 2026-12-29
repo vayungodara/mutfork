@@ -1,6 +1,0 @@
-#!/bin/sh
-# Stands for vx in tests/vx_cli.rs: notes its arguments, then does what the
-# test wrote beside the link it was started by.
-cd "$(dirname "$0")" || exit
-echo "$*" >> asked
-. ./script

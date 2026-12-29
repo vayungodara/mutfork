@@ -1,8 +1,78 @@
 //! The Virtax operations mutfork needs, as a trait with a real and a mock backend.
 
+use std::fmt;
 use std::time::Duration;
 
-use anyhow::{Result, ensure};
+/// Why the cluster did not do what it was asked.
+#[derive(Debug)]
+pub struct Error {
+    /// What was being done, such as `copy disk mutfork-r1-m2`.
+    doing: String,
+    why: Why,
+}
+
+/// The kinds of failure that mutfork tells apart.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Why {
+    /// The control API refused, or could not be reached.
+    Api(Box<::virtax::Error>),
+    /// There was no answer in this time. It may have been done all the same.
+    TimedOut(Duration),
+    /// mutfork was asked to stop, so it did not wait for the end.
+    Interrupted,
+    /// Anything else, in words: a machine that did not start, a point that
+    /// could not be kept, a guest service that said no.
+    Failed(String),
+}
+
+impl Error {
+    pub fn new(doing: impl Into<String>, why: Why) -> Self {
+        Self {
+            doing: doing.into(),
+            why,
+        }
+    }
+
+    pub fn why(&self) -> &Why {
+        &self.why
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.doing.is_empty() {
+            write!(f, "{}: ", self.doing)?;
+        }
+        match &self.why {
+            Why::Api(error) => match error.class() {
+                Some(class) => write!(f, "{class}: {error}"),
+                None => write!(f, "{error}"),
+            },
+            Why::TimedOut(limit) => write!(f, "no answer within {} s", limit.as_secs()),
+            Why::Interrupted => f.write_str("interrupted"),
+            Why::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.why {
+            Why::Api(error) => error.source(),
+            _ => None,
+        }
+    }
+}
+
+/// For the parts of a backend that are not the cluster's own calls.
+impl From<anyhow::Error> for Error {
+    fn from(error: anyhow::Error) -> Self {
+        Self::new("", Why::Failed(format!("{error:#}")))
+    }
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// A kind of thing that exists on the cluster and must be removed again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -17,7 +87,7 @@ impl Kind {
     /// Every kind, in the order they can be removed: users before what they use.
     pub const TEARDOWN: [Self; 4] = [Self::Machine, Self::Point, Self::Disk, Self::Network];
 
-    /// The kind's name, as `vx` spells its command group.
+    /// The kind's name, as Virtax spells it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Machine => "machine",
@@ -43,8 +113,10 @@ pub struct Boot<'a> {
     pub disk: &'a str,
     pub network: &'a str,
     pub cpus: u32,
-    /// Memory in `vx` notation, such as `2G`.
+    /// Memory, such as `2G` or `512M`.
     pub memory: &'a str,
+    /// The guest service to run in it, which its forks take over.
+    pub service: Option<&'a str>,
 }
 
 /// A machine that carries on from a point.
@@ -63,7 +135,7 @@ pub struct Exec<'a> {
     pub machine: &'a str,
     pub cwd: &'a str,
     pub command: &'a str,
-    /// Whole seconds count; the command is killed after them.
+    /// Whole seconds count, and at least one; the command is killed after them.
     pub timeout: Duration,
 }
 
@@ -86,7 +158,8 @@ pub struct ExecOutput {
 ///
 /// Every operation returns once its result is usable: disks and points are
 /// ready, machines run. An `Err` means the cluster failed, never that a command
-/// inside a machine did.
+/// inside a machine did. A call that made something and failed may leave it
+/// there, so whoever calls removes by name what it has no id of.
 pub trait Virtax: Sync {
     fn create_network(&self, name: &str) -> Result<String>;
     fn create_disk_from_image(&self, name: &str, image: &str) -> Result<String>;
@@ -102,7 +175,25 @@ pub trait Virtax: Sync {
     /// Everything of this kind that mutfork made, in any run.
     fn list(&self, kind: Kind) -> Result<Vec<Resource>>;
     /// Removes one thing. A machine is stopped first, and its disks go with it.
+    /// It is no failure when the thing is gone already.
     fn remove(&self, kind: Kind, id: &str) -> Result<()>;
+    /// Calls one operation of a guest service, `/package.Service/Method`, with
+    /// an encoded message, and gives the encoded answer.
+    fn call_guest(
+        &self,
+        machine: &str,
+        service: &str,
+        method: &str,
+        request: Vec<u8>,
+    ) -> Result<Vec<u8>>;
+    /// Fails, saying how to add it, when machines cannot be given this service.
+    fn require_service(&self, service: &str) -> Result<()>;
+
+    /// Whether mutfork was asked to stop. Nothing new is begun from then on, and
+    /// only listing and removing still work.
+    fn interrupted(&self) -> bool {
+        false
+    }
 
     /// Unpacks a tar archive into a directory of the machine.
     fn unpack(&self, machine: &str, archive: &[u8], dir: &str) -> Result<()> {
@@ -114,11 +205,10 @@ pub trait Virtax: Sync {
             command: &format!("mkdir -p {dir} && tar -xf {ARCHIVE} -C {dir} && rm {ARCHIVE}"),
             timeout: Duration::from_secs(300),
         })?;
-        ensure!(
-            ran.exit == Exit::Code(0),
-            "unpacking the project in the machine failed: {}",
-            ran.output
-        );
+        if ran.exit != Exit::Code(0) {
+            let doing = "unpack the project in the machine";
+            return Err(Error::new(doing, Why::Failed(ran.output)));
+        }
         Ok(())
     }
 }

@@ -1,0 +1,5 @@
+# The virtax crate needs this version or a later one.
+[toolchain]
+channel = "1.100"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-unknown-linux-musl"]

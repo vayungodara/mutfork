@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
+use mutfork::sdk::SdkVirtax;
 use mutfork::settings::Settings;
-use mutfork::vx::VxCli;
 use mutfork::{html, project, runner};
 
 /// Mutation testing on live VM forks.
@@ -65,9 +65,6 @@ struct Clean {
 
 #[derive(Args)]
 struct Cluster {
-    /// The vx program
-    #[arg(long, default_value = "vx")]
-    vx: PathBuf,
     /// The cluster's API; VIRTAX_API unless given
     #[arg(long)]
     api: Option<String>,
@@ -77,7 +74,7 @@ struct Cluster {
 }
 
 impl Cluster {
-    fn connect(self) -> Result<VxCli> {
+    fn connect(self) -> Result<SdkVirtax> {
         let key = match self.api_key_file {
             Some(path) => {
                 let key = fs::read_to_string(&path)
@@ -86,7 +83,9 @@ impl Cluster {
             }
             None => None,
         };
-        Ok(VxCli::new(self.vx, self.api, key))
+        let vx = SdkVirtax::connect(self.api.as_deref(), key.as_deref())?;
+        vx.stop_on_signals()?;
+        Ok(vx)
     }
 }
 

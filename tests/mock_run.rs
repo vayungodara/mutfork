@@ -300,3 +300,26 @@ fn what_stays_for_good_is_counted() {
     assert_eq!(report.leaked, Some(3));
     assert!(!report.is_clean());
 }
+
+#[test]
+fn an_interrupted_run_ends_early_and_leaves_nothing_behind() {
+    let vx = Arc::new_cyclic(|itself: &std::sync::Weak<MockVirtax>| {
+        let itself = itself.clone();
+        let tests = AtomicUsize::new(0);
+        MockVirtax::new(move |_, command| {
+            // The control's is the first, so this is while mutants are tested.
+            if command == "test" && tests.fetch_add(1, Ordering::SeqCst) == 2 {
+                itself.upgrade().expect("it is running").interrupt();
+            }
+            ended(Exit::Code(0))
+        })
+    });
+    let error = runner::run(&*vx, pricing(), &config(2)).expect_err("it says so");
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("everything this run made is removed"),
+        "{error}"
+    );
+    assert!(vx.forks() < 11, "not every mutant was begun");
+    assert_nothing_left(&vx);
+}

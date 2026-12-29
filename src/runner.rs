@@ -64,14 +64,63 @@ pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
     let name = name.file_name().unwrap_or_default().to_string_lossy();
     eprintln!("run {}: {} mutants", config.run, mutants.len());
 
-    // A panic is held back until the cluster is clean, and then goes on.
-    let measured = panic::catch_unwind(AssertUnwindSafe(|| {
-        measure(vx, config, &name, &archive, &mutants)
-    }));
-    let leaked = sweep(vx, &config.run);
-    let mut report = measured.unwrap_or_else(|panic| panic::resume_unwind(panic))?;
+    let made = Made::by(vx, &config.run);
+    let measured = measure(vx, config, &name, &archive, &mutants);
+    // Whatever failed may have made something all the same, and be late with it.
+    let calm = measured.as_ref().is_ok_and(|report| report.errors() == 0);
+    let leaked = made.remove(if calm { Looks::Once } else { Looks::Twice });
+    if vx.interrupted() {
+        bail!(
+            "interrupted: {}",
+            match leaked {
+                Some(0) => "everything this run made is removed".to_owned(),
+                _ => format!(
+                    "remove what is left with: mutfork clean --run {}",
+                    config.run
+                ),
+            }
+        );
+    }
+    let mut report = measured?;
     report.leaked = leaked;
     Ok(report)
+}
+
+/// All that a run made on the cluster. It is removed when this goes, however
+/// that comes about: a failure, an interrupt or a panic.
+struct Made<'a> {
+    vx: &'a dyn Virtax,
+    run: &'a str,
+    removed: bool,
+}
+
+/// How often a run's end has to find nothing left before it believes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Looks {
+    Once,
+    /// With a pause between: a call that broke off may still be doing its work.
+    Twice,
+}
+
+impl<'a> Made<'a> {
+    fn by(vx: &'a dyn Virtax, run: &'a str) -> Self {
+        let removed = false;
+        Self { vx, run, removed }
+    }
+
+    /// Removes it, and gives how many things are left, if the cluster says.
+    fn remove(mut self, looks: Looks) -> Option<usize> {
+        self.removed = true;
+        sweep(self.vx, self.run, looks)
+    }
+}
+
+impl Drop for Made<'_> {
+    fn drop(&mut self) {
+        if !self.removed {
+            sweep(self.vx, self.run, Looks::Twice);
+        }
+    }
 }
 
 fn measure(
@@ -102,9 +151,10 @@ fn measure(
 
 /// Removes all a run made, again until nothing is left, and gives how many
 /// things still are: `None` when the cluster does not say.
-fn sweep(vx: &dyn Virtax, run: &str) -> Option<usize> {
+fn sweep(vx: &dyn Virtax, run: &str, looks: Looks) -> Option<usize> {
     let prefix = resource_name(run, "");
     let mut left = None;
+    let mut wanted = if looks == Looks::Twice { 2 } else { 1 };
     for attempt in 1..=SWEEPS {
         let cleaned = clean(vx, Some(run));
         left = Kind::TEARDOWN.into_iter().try_fold(0, |count, kind| {
@@ -112,12 +162,16 @@ fn sweep(vx: &dyn Virtax, run: &str) -> Option<usize> {
             let ours = listed.iter().filter(|one| one.name.starts_with(&prefix));
             Some(count + ours.count())
         });
-        if left == Some(0) {
+        wanted -= usize::from(left == Some(0));
+        if wanted == 0 {
             break;
         }
         if attempt < SWEEPS {
             thread::sleep(SWEEP_PAUSE);
             continue;
+        }
+        if left == Some(0) {
+            break;
         }
         if let Err(error) = cleaned {
             eprintln!("warning: {error:#}");
@@ -193,6 +247,7 @@ fn prepare<'a>(
         network: &network,
         cpus: config.cpus,
         memory: &config.memory,
+        service: None,
     })?;
     vx.unpack(&source, archive, WORKDIR)?;
     let boot = started.elapsed();
@@ -236,6 +291,57 @@ fn prepare<'a>(
     Ok((template, prepared))
 }
 
+/// One fork, its disk and whatever else has its name. All of it is removed when
+/// this goes, however that comes about.
+struct Lease<'a> {
+    vx: &'a dyn Virtax,
+    name: String,
+    machine: Option<String>,
+}
+
+impl<'a> Lease<'a> {
+    fn new(vx: &'a dyn Virtax, name: String) -> Self {
+        let machine = None;
+        Self { vx, name, machine }
+    }
+
+    /// Starts a machine from a point, on a copy of the point's disk, and gives its id.
+    fn fork(&mut self, point: &str, disk: &str, network: &str) -> Result<String> {
+        let copy = self.vx.copy_disk(&self.name, disk)?;
+        let machine = self.vx.fork_machine(&Fork {
+            name: &self.name,
+            point,
+            disk: &copy,
+            network,
+        })?;
+        Ok(self.machine.insert(machine).clone())
+    }
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        let removed = match &self.machine {
+            Some(machine) => self
+                .vx
+                .remove(Kind::Machine, machine)
+                .map_err(anyhow::Error::from),
+            // The disk may be there, and even the machine: a call that failed
+            // or took too long may have made it all the same.
+            None => remove_named(self.vx, |found| found == self.name).map(drop),
+        };
+        if let Err(error) = removed {
+            let name = &self.name;
+            eprintln!("warning: {name} is still there, and is tried again at the end: {error:#}");
+        }
+    }
+}
+
+/// Does the work, and makes a panic in it a failure of this work alone.
+fn caught<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    panic::catch_unwind(AssertUnwindSafe(work))
+        .unwrap_or_else(|panic| Err(anyhow!("mutfork panicked: {}", said(&*panic))))
+}
+
 /// What the tests said about one fork.
 struct Judged {
     outcome: Outcome,
@@ -277,7 +383,8 @@ impl Template<'_> {
             let mut tested = Vec::new();
             loop {
                 let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(mutant) = mutants.get(index) else {
+                let mutant = mutants.get(index).filter(|_| !self.vx.interrupted());
+                let Some(mutant) = mutant else {
                     return tested;
                 };
                 let started = first.elapsed();
@@ -337,33 +444,16 @@ impl Template<'_> {
         text: &str,
         timeout: Duration,
     ) -> (Timing, Result<Judged>) {
-        let name = resource_name(&self.config.run, role);
         let mut timing = Timing::default();
-        let mut forked = None;
         let started = Instant::now();
-        let judged = panic::catch_unwind(AssertUnwindSafe(|| {
-            let disk = self.vx.copy_disk(&name, &self.disk)?;
-            let machine = &*forked.insert(self.vx.fork_machine(&Fork {
-                name: &name,
-                point: &self.point,
-                disk: &disk,
-                network: &self.network,
-            })?);
+        let mut lease = Lease::new(self.vx, resource_name(&self.config.run, role));
+        let judged = caught(|| {
+            let machine = lease.fork(&self.point, &self.disk, &self.network)?;
             timing.fork = Some(started.elapsed());
-            self.judge(machine, file, text, timeout, &mut timing)
-        }))
-        .unwrap_or_else(|panic| Err(anyhow!("mutfork panicked: {}", said(&*panic))));
-
+            self.judge(&machine, file, text, timeout, &mut timing)
+        });
         let removing = Instant::now();
-        let removed = match &forked {
-            Some(machine) => self.vx.remove(Kind::Machine, machine),
-            // The disk may be there, and even the machine: a call that failed
-            // or took too long may have made it all the same.
-            None => remove_named(self.vx, |found| found == name).map(|_| ()),
-        };
-        if let Err(error) = removed {
-            eprintln!("warning: {name} is still there, and is tried again at the end: {error:#}");
-        }
+        drop(lease);
         timing.cleanup = removing.elapsed();
         timing.total = started.elapsed();
         (timing, judged)
@@ -378,9 +468,10 @@ impl Template<'_> {
         timing: &mut Timing,
     ) -> Result<Judged> {
         let exec = |command, timeout| {
+            let cwd = WORKDIR;
             self.vx.exec(&Exec {
                 machine,
-                cwd: WORKDIR,
+                cwd,
                 command,
                 timeout,
             })

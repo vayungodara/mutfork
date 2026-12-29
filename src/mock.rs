@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::virtax::{Boot, Exec, ExecOutput, Fork, Kind, Resource, Virtax};
+use crate::virtax::{self, Boot, Error, Exec, ExecOutput, Fork, Kind, Resource, Virtax, Why};
 
 /// A machine's files by absolute path.
 pub type Files = BTreeMap<String, Vec<u8>>;
@@ -16,6 +18,8 @@ type Fault = dyn Fn(Call, &str) -> Result<()> + Send + Sync;
 /// An operation that a test can make fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
+    /// The point is not taken.
+    Capture,
     /// The disk is not copied.
     CopyDisk,
     /// The machine is made, and its maker is not told.
@@ -29,6 +33,7 @@ pub struct MockVirtax {
     state: Mutex<State>,
     guest: Box<Guest>,
     fault: Box<Fault>,
+    interrupted: AtomicBool,
 }
 
 #[derive(Default)]
@@ -69,6 +74,7 @@ impl MockVirtax {
             state: Mutex::default(),
             guest: Box::new(guest),
             fault: Box::new(|_, _| Ok(())),
+            interrupted: AtomicBool::new(false),
         }
     }
 
@@ -90,6 +96,18 @@ impl MockVirtax {
     /// How many machines were started from a point.
     pub fn forks(&self) -> usize {
         self.state().forks
+    }
+
+    /// Does what Ctrl-C does to a real run: from now on it only lists and removes.
+    pub fn interrupt(&self) {
+        self.interrupted.store(true, Ordering::SeqCst);
+    }
+
+    fn unless_interrupted(&self, doing: &str) -> virtax::Result<()> {
+        if self.interrupted() {
+            return Err(Error::new(doing, Why::Interrupted));
+        }
+        Ok(())
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -140,17 +158,82 @@ impl State {
         self.machines.insert(id.clone(), machine);
         Ok(id)
     }
+
+    fn copy(&mut self, name: &str, disk: &str) -> Result<String> {
+        let copy = Disk {
+            name: name.to_owned(),
+            files: self.disk(disk)?.files.clone(),
+            frozen: false,
+            copy_of: Some(disk.to_owned()),
+        };
+        Ok(self.add_disk(copy))
+    }
+
+    fn capture(&mut self, name: &str, machine: &str) -> Result<String> {
+        let frozen = Disk {
+            frozen: true,
+            ..self.disk_of(machine)?.clone()
+        };
+        let disk = self.add_disk(frozen);
+        let id = self.id("pnt");
+        let name = name.to_owned();
+        self.points.insert(id.clone(), Point { name, disk });
+        self.captures += 1;
+        Ok(id)
+    }
+
+    fn fork(&mut self, fork: &Fork) -> Result<String> {
+        let point = self.points.get(fork.point).context("no such point")?;
+        ensure!(
+            self.disk(fork.disk)?.copy_of.as_ref() == Some(&point.disk),
+            "the disk is not a copy of the point's"
+        );
+        let id = self.add_machine(fork.name, fork.disk, fork.network)?;
+        self.forks += 1;
+        Ok(id)
+    }
+
+    fn remove(&mut self, kind: Kind, id: &str) -> Result<()> {
+        match kind {
+            Kind::Machine => {
+                let machine = self.machines.remove(id).context("no such machine")?;
+                self.disks.remove(&machine.disk);
+            }
+            Kind::Point => {
+                let point = self.points.remove(id).context("no such point")?;
+                self.disks.remove(&point.disk);
+            }
+            Kind::Disk => {
+                ensure!(!self.disk(id)?.frozen, "a point holds the disk");
+                ensure!(
+                    self.machines.values().all(|machine| machine.disk != id),
+                    "a machine has the disk"
+                );
+                self.disks.remove(id);
+            }
+            Kind::Network => {
+                ensure!(
+                    self.machines.values().all(|machine| machine.network != id),
+                    "a machine is on the network"
+                );
+                self.networks.remove(id).context("no such network")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Virtax for MockVirtax {
-    fn create_network(&self, name: &str) -> Result<String> {
+    fn create_network(&self, name: &str) -> virtax::Result<String> {
+        self.unless_interrupted(name)?;
         let mut state = self.state();
         let id = state.id("net");
         state.networks.insert(id.clone(), name.to_owned());
         Ok(id)
     }
 
-    fn create_disk_from_image(&self, name: &str, _image: &str) -> Result<String> {
+    fn create_disk_from_image(&self, name: &str, _image: &str) -> virtax::Result<String> {
+        self.unless_interrupted(name)?;
         Ok(self.state().add_disk(Disk {
             name: name.to_owned(),
             files: Files::new(),
@@ -159,70 +242,55 @@ impl Virtax for MockVirtax {
         }))
     }
 
-    fn copy_disk(&self, name: &str, disk: &str) -> Result<String> {
+    fn copy_disk(&self, name: &str, disk: &str) -> virtax::Result<String> {
+        self.unless_interrupted(name)?;
         (self.fault)(Call::CopyDisk, name)?;
+        Ok(self.state().copy(name, disk)?)
+    }
+
+    fn create_machine(&self, boot: &Boot) -> virtax::Result<String> {
+        self.unless_interrupted(boot.name)?;
         let mut state = self.state();
-        let copy = Disk {
-            name: name.to_owned(),
-            files: state.disk(disk)?.files.clone(),
-            frozen: false,
-            copy_of: Some(disk.to_owned()),
-        };
-        Ok(state.add_disk(copy))
+        Ok(state.add_machine(boot.name, boot.disk, boot.network)?)
     }
 
-    fn create_machine(&self, boot: &Boot) -> Result<String> {
-        self.state().add_machine(boot.name, boot.disk, boot.network)
+    fn capture(&self, name: &str, machine: &str) -> virtax::Result<String> {
+        self.unless_interrupted(name)?;
+        (self.fault)(Call::Capture, name)?;
+        Ok(self.state().capture(name, machine)?)
     }
 
-    fn capture(&self, name: &str, machine: &str) -> Result<String> {
-        let mut state = self.state();
-        let frozen = Disk {
-            frozen: true,
-            ..state.disk_of(machine)?.clone()
-        };
-        let disk = state.add_disk(frozen);
-        let id = state.id("pnt");
-        let name = name.to_owned();
-        state.points.insert(id.clone(), Point { name, disk });
-        state.captures += 1;
-        Ok(id)
-    }
-
-    fn point_boot_disk(&self, point: &str) -> Result<String> {
+    fn point_boot_disk(&self, point: &str) -> virtax::Result<String> {
         let state = self.state();
         let point = state.points.get(point).context("no such point")?;
         Ok(point.disk.clone())
     }
 
-    fn fork_machine(&self, fork: &Fork) -> Result<String> {
-        let mut state = self.state();
-        let point = state.points.get(fork.point).context("no such point")?;
-        ensure!(
-            state.disk(fork.disk)?.copy_of.as_ref() == Some(&point.disk),
-            "the disk is not a copy of the point's"
-        );
-        let id = state.add_machine(fork.name, fork.disk, fork.network)?;
-        state.forks += 1;
-        // Not under the lock, which a panic would poison.
-        drop(state);
+    fn fork_machine(&self, fork: &Fork) -> virtax::Result<String> {
+        self.unless_interrupted(fork.name)?;
+        // The lock is let go before the fault, whose panic would poison it.
+        let id = self.state().fork(fork)?;
         (self.fault)(Call::ForkMachine, fork.name)?;
         Ok(id)
     }
 
-    fn exec(&self, exec: &Exec) -> Result<ExecOutput> {
+    fn exec(&self, exec: &Exec) -> virtax::Result<ExecOutput> {
+        self.unless_interrupted(exec.command)?;
         let files = self.state().disk_of(exec.machine)?.files.clone();
-        (self.guest)(&files, exec.command)
+        let ran = (self.guest)(&files, exec.command)?;
+        self.unless_interrupted(exec.command)?;
+        Ok(ran)
     }
 
-    fn write_file(&self, machine: &str, path: &str, bytes: &[u8]) -> Result<()> {
+    fn write_file(&self, machine: &str, path: &str, bytes: &[u8]) -> virtax::Result<()> {
+        self.unless_interrupted(path)?;
         let mut state = self.state();
         let files = &mut state.disk_of(machine)?.files;
         files.insert(path.to_owned(), bytes.to_owned());
         Ok(())
     }
 
-    fn list(&self, kind: Kind) -> Result<Vec<Resource>> {
+    fn list(&self, kind: Kind) -> virtax::Result<Vec<Resource>> {
         let state = self.state();
         let named: Vec<(&String, &String)> = match kind {
             Kind::Machine => state.machines.iter().map(|(id, m)| (id, &m.name)).collect(),
@@ -238,46 +306,47 @@ impl Virtax for MockVirtax {
         Ok(named.into_iter().map(resource).collect())
     }
 
-    fn remove(&self, kind: Kind, id: &str) -> Result<()> {
+    fn remove(&self, kind: Kind, id: &str) -> virtax::Result<()> {
         let named = self.list(kind)?.into_iter().find(|one| one.id == id);
         (self.fault)(Call::Remove, &named.context("no such thing")?.name)?;
-        let mut state = self.state();
-        match kind {
-            Kind::Machine => {
-                let machine = state.machines.remove(id).context("no such machine")?;
-                state.disks.remove(&machine.disk);
-            }
-            Kind::Point => {
-                let point = state.points.remove(id).context("no such point")?;
-                state.disks.remove(&point.disk);
-            }
-            Kind::Disk => {
-                ensure!(!state.disk(id)?.frozen, "a point holds the disk");
-                ensure!(
-                    state.machines.values().all(|machine| machine.disk != id),
-                    "a machine has the disk"
-                );
-                state.disks.remove(id);
-            }
-            Kind::Network => {
-                ensure!(
-                    state.machines.values().all(|machine| machine.network != id),
-                    "a machine is on the network"
-                );
-                state.networks.remove(id).context("no such network")?;
-            }
-        }
-        Ok(())
+        Ok(self.state().remove(kind, id)?)
     }
 
-    fn unpack(&self, machine: &str, archive: &[u8], dir: &str) -> Result<()> {
-        for entry in tar::Archive::new(archive).entries()? {
-            let mut entry = entry?;
-            let path = format!("{dir}/{}", entry.path()?.display());
-            let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut entry, &mut bytes)?;
-            self.write_file(machine, &path, &bytes)?;
-        }
+    /// No machine here has a guest service: a test that needs one brings a
+    /// cluster of its own, as `tests/replay` does.
+    fn call_guest(
+        &self,
+        _machine: &str,
+        service: &str,
+        method: &str,
+        _request: Vec<u8>,
+    ) -> virtax::Result<Vec<u8>> {
+        let why = Why::Failed(format!("no machine has {service}"));
+        Err(Error::new(method, why))
+    }
+
+    fn require_service(&self, service: &str) -> virtax::Result<()> {
+        let why = Why::Failed("this cluster does not have it".to_owned());
+        Err(Error::new(service, why))
+    }
+
+    fn interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::SeqCst)
+    }
+
+    fn unpack(&self, machine: &str, archive: &[u8], dir: &str) -> virtax::Result<()> {
+        let unpacked = || -> Result<Files> {
+            let mut files = Files::new();
+            for entry in tar::Archive::new(archive).entries()? {
+                let mut entry = entry?;
+                let path = format!("{dir}/{}", entry.path()?.display());
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes)?;
+                files.insert(path, bytes);
+            }
+            Ok(files)
+        };
+        self.state().disk_of(machine)?.files.extend(unpacked()?);
         Ok(())
     }
 }
