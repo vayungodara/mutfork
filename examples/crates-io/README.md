@@ -1,6 +1,6 @@
 # The job queue of crates.io
 
-mutfork on code that is not its own: [`crates_io_worker`](https://github.com/rust-lang/crates.io/tree/18ce7c5c148b2719a4818378d3dc9ae680a829c0/crates/crates_io_worker) runs the background jobs of crates.io. It keeps them in PostgreSQL, and its tests need a real server with crates.io's 301 migrations.
+mutfork on code that is not its own: [`crates_io_worker`](https://github.com/rust-lang/crates.io/tree/18ce7c5c148b2719a4818378d3dc9ae680a829c0/crates/crates_io_worker) runs the background jobs of crates.io. It keeps them in PostgreSQL, and its tests need a real server with crates.io's 300 migrations.
 
 ```sh
 examples/crates-io/fetch.sh /tmp/crates.io   # one commit from GitHub, nothing in it changed
@@ -15,7 +15,7 @@ mutfork run /tmp/crates.io
 
 | Mutant | What it does | Who would notice |
 | - | - | - |
-| `src/storage.rs:23` `now - 1.minute() * power(2, retries)`, `*` → `/` | A failed job waits 30 s, 15 s, 7.5 s and so on, where it should wait 2, 4 and 8 minutes. The more often it fails, the sooner it runs again. | Nobody. No test in the repository looks at how long a job waits. |
+| `src/storage.rs:23` `now - 1.minute() * power(2, retries)`, `*` → `/` | A failed job may run again after 30 s, 15 s, 7.5 s and so on, where it should wait 2, 4 and 8 minutes, counted from when the failed try began. The more often it fails, the sooner it runs again. | Nobody. No test in the repository looks at how long a job waits. |
 | `src/listener.rs:36` `delay = (delay * 2).min(…)`, `*` → `/` | The listener tries to reconnect to a database that is gone faster and faster, where it should slow down. | Nobody. No test loses the connection. |
 | `src/runner.rs:137` `if failed_jobs == 0`, `==` → `!=` | `check_for_failed_jobs` says the opposite of what is true. | Not this crate's tests. The main application's test helper calls it, and is not part of this run. |
 

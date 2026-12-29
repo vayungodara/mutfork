@@ -356,7 +356,7 @@ timeout = 5
 
 **Dependencies.** The default setup is `cargo fetch`, so a project with dependencies needs a source VM that reaches the internet, or vendored crates. Builds and tests after that are `--offline`.
 
-**A part of a project.** `mutate = ["crates/jobs"]` changes only the source at or under these paths. All of the project is still sent and built. In a workspace, give `build` and `test` the package too, such as `cargo test --offline -p jobs`.
+**A part of a project.** `mutate = ["crates/jobs"]` changes only the source at or under these paths. All of the project is still sent. In a workspace, give `build` and `test` the package too, such as `cargo test --offline -p jobs`. They have to be about the same code: a mutant in a crate that they leave out survives, because nothing runs it.
 
 **Concurrency.** `-j N` is how many forks run at the same time: 4 unless given. Start with the host's vCPUs divided by `--cpus`, such as 4 for a host with 8 and VMs with 2.
 

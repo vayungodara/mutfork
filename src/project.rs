@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use tar::{Builder, Header, HeaderMode};
 
 use crate::mutate::{self, Mutant};
@@ -51,7 +51,7 @@ impl Project {
     /// # Errors
     ///
     /// Fails when a file cannot be read, a name is not UTF-8, a source file is not
-    /// Rust, or there is none at a path of `only`.
+    /// Rust, or a path of `only` is empty or has none.
     pub fn read(root: &Path, only: &[String]) -> Result<Self> {
         let mut builder = Builder::new(Vec::new());
         builder.mode(HEADER);
@@ -81,16 +81,27 @@ impl Project {
             }
         }
         let mut mutants = Vec::new();
-        let mut unused: Vec<&String> = only.iter().collect();
+        // `./src/` is `src`, and `.` is all of it. An empty one, such as from a variable that
+        // is not set, would be all of it too.
+        let only = only.iter().map(|given| {
+            ensure!(!given.is_empty(), "a path to mutate is empty");
+            let parts = Path::new(given).components();
+            Ok((
+                given,
+                parts.filter(|part| *part != Component::CurDir).collect(),
+            ))
+        });
+        let only = only.collect::<Result<Vec<(&String, PathBuf)>>>()?;
+        let mut unused: Vec<_> = only.iter().collect();
         for (file, text) in sources.iter().filter(|(file, _)| is_mutable(file)) {
             // A whole name of a directory, and not only the start of one.
-            let is_in = |path: &String| Path::new(file).starts_with(path);
+            let is_in = |(_, path): &(&String, PathBuf)| Path::new(file).starts_with(path);
             if only.is_empty() || only.iter().any(is_in) {
                 unused.retain(|path| !is_in(path));
                 mutants.extend(mutate::find(file, text)?);
             }
         }
-        if let Some(path) = unused.first() {
+        if let Some((path, _)) = unused.first() {
             bail!("no source file to mutate at {path} in {}", root.display());
         }
         let name = root.canonicalize()?;
@@ -212,8 +223,14 @@ mod tests {
         let one = read(&["jobs/"]).unwrap();
         let two = read(&["jobs/src/run.rs", "jobs-api"]).unwrap();
         let none = read(&["jobs", "job"]).unwrap_err().to_string();
+        let dots = read(&["./jobs/src/./run.rs"]).unwrap();
+        let everything = read(&["."]).unwrap();
+        let empty = read(&["jobs", ""]).unwrap_err().to_string();
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(all.len(), 3);
+        assert_eq!(everything, all);
+        assert_eq!(dots, ["jobs/src/run.rs"]);
+        assert_eq!(empty, "a path to mutate is empty");
         assert_eq!(one, ["jobs/src/lib.rs", "jobs/src/run.rs"]);
         assert_eq!(two, ["jobs-api/src/lib.rs", "jobs/src/run.rs"]);
         assert!(

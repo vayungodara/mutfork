@@ -52,7 +52,8 @@ pub struct Settings {
     #[arg(long)]
     pub database: Option<String>,
     /// A file or directory of the project to mutate, and may be given again. All of the
-    /// project is still built and sent to the VM [default: every `src` directory]
+    /// project is still sent to the VM, and `--build` and `--test` have to be about this
+    /// part of it: what they leave out survives [default: every `src` directory]
     #[arg(long, value_name = "PATH")]
     pub mutate: Option<Vec<String>>,
 }
