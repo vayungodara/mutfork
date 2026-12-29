@@ -60,6 +60,6 @@ The clip is `docs/mutfork-demo.mp4`, in 1080p with sound and captions. It starts
 
 The race between the three ways is from the Frankfurt runs too, just sped up. It says on screen by how much. The crates.io terminal is from a run on my own computer.
 
-The voice is Kokoro, a text to speech model that ran on my computer. The music is "Cinematic 10" from kaino.dev (CC0) and the sound effects are from Pixabay.
+The voice is Brian from ElevenLabs. The music is "Cinematic 10" from kaino.dev (CC0) and the sound effects are from Pixabay.
 
 The narration is in [`voiceover-script.txt`](voiceover-script.txt). [`voiceover-timing.md`](voiceover-timing.md) has the time of each sentence and what is on screen then.
