@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,10 +57,53 @@ fn run(program: &Path, mutant: usize) -> (String, BTreeSet<u32>) {
         }
         asked
     });
-    let ran = Command::new(program).env("MUTFORK_HOOK", &socket).output();
+    // One that waits for itself fails here, by what it did not say.
+    let ran = Command::new("timeout")
+        .arg("20")
+        .arg(program)
+        .env("MUTFORK_HOOK", &socket)
+        .output();
     let said = String::from_utf8(ran.expect("it runs").stdout).expect("it is text");
     drop(std::os::unix::net::UnixStream::connect(&socket));
     (said, asked.join().expect("the agent does not panic"))
+}
+
+/// The runtime needs `std`, and a link may lead to somebody else's file.
+#[test]
+fn crates_without_std_and_linked_files_are_left_as_they_are() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("schemata-left");
+    let _ = fs::remove_dir_all(&root);
+    let project = root.join("project");
+    let text = "pub fn sum(a: i32, b: i32) -> i32 {\n    a + b\n}\n";
+    for (file, text) in [
+        ("tiny/src/lib.rs", format!("#![no_std]\nmod more;\n{text}")),
+        ("tiny/src/more.rs", text.to_owned()),
+        ("whole/src/lib.rs", text.to_owned()),
+        ("../elsewhere.rs", text.to_owned()),
+    ] {
+        let path = project.join(file);
+        fs::create_dir_all(path.parent().expect("it has a directory")).expect("it is made");
+        fs::write(path, text).expect("it is written");
+    }
+    fs::create_dir_all(project.join("linked/src")).expect("it is made");
+    symlink(root.join("elsewhere.rs"), project.join("linked/src/lib.rs")).expect("it is linked");
+
+    let files = project::files(&project).expect("they are listed");
+    assert!(files.iter().any(|file| file == "linked/src/lib.rs"));
+    let mutants = project::mutants(&project, &files).expect("they are found");
+    let schemata = Schemata::new(&project, &files, &mutants).expect("it is rewritten");
+    let switched: Vec<&str> = schemata
+        .embedded()
+        .into_iter()
+        .map(|number| &*mutants[number - 1].file)
+        .collect();
+    assert_eq!((mutants.len(), &*switched), (3, &["whole/src/lib.rs"][..]));
+    let changed = schemata.files();
+    let of = |name: &str| changed.iter().find(|(file, _)| file == name);
+    assert_eq!(of("linked/src/lib.rs"), None);
+    let tiny = of("tiny/src/lib.rs").map(|(_, text)| &**text);
+    assert!(tiny.is_none_or(|text| !text.contains("__mutfork")));
+    fs::remove_dir_all(root).expect("they are removed");
 }
 
 #[test]

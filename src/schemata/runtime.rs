@@ -4,6 +4,7 @@
 
 use std::io::{Read, Result, Write};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// The mutant that is on in this process, or 0 while none is known to be.
@@ -37,30 +38,76 @@ fn ask(mutant: u32) -> bool {
         // To go on either way would be a guess, and its verdict worth nothing.
         Err(error) => {
             eprintln!("mutfork: the agent of this VM does not answer: {error}");
+            // The agent finds this, so that nobody takes what follows for a failed
+            // test. It needs no file descriptor: the tests may have used up theirs.
+            let _ = std::fs::create_dir(format!("{}{UNANSWERED}", socket().display()));
             std::process::abort();
         }
     }
 }
 
+fn socket() -> PathBuf {
+    std::env::var_os("MUTFORK_HOOK").map_or(SOCKET.into(), PathBuf::from)
+}
+
 fn answer(mutant: u32) -> Result<u32> {
-    let socket = std::env::var_os("MUTFORK_HOOK");
-    let mut agent = UnixStream::connect(socket.unwrap_or(SOCKET.into()))?;
+    let mut agent = UnixStream::connect(socket())?;
     agent.write_all(&mutant.to_le_bytes())?;
     let mut active = [0; 4];
     agent.read_exact(&mut active)?;
     Ok(u32::from_le_bytes(active))
 }
 
-// Each takes its operands once, in the order Rust does, and keeps what they
-// borrow until the end of the whole expression, as an operator does.
+/// An operand, to ask whether its type is [`Pure`].
+pub(crate) struct Operand<'a, T: ?Sized>(pub(crate) &'a T);
 
-/// Both forms are worked out, and only where they differ is there a mutant.
+/// Types whose comparison runs no code but the compiler's and the standard
+/// library's: to do it twice changes nothing.
+pub(crate) trait Pure {}
+
+macro_rules! pure {
+    ($($type:ty)*) => { $(impl Pure for $type {})* };
+}
+pure! {
+    () u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f32 f64 bool char str String
+}
+impl<T: Pure + ?Sized> Pure for &T {}
+impl<T: Pure + ?Sized> Pure for &mut T {}
+
+// Of these two methods Rust takes the first where it can, as it needs no reference
+// to the reference. In a generic function it takes the second, whatever the type
+// turns out to be.
+pub(crate) trait IsPure {
+    fn pure(&self) -> bool {
+        true
+    }
+}
+impl<T: Pure + ?Sized> IsPure for Operand<'_, T> {}
+
+pub(crate) trait MayBePure {
+    fn pure(&self) -> bool {
+        false
+    }
+}
+impl<T: ?Sized> MayBePure for &Operand<'_, T> {}
+
+// Each takes its operands once, in the order Rust does, and keeps what they borrow
+// for as long as the operator does.
+
+/// Where both forms may be worked out, there is a mutant only if they differ.
 macro_rules! compare {
     ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {
         match (&$a, &$b) {
             (a, b) => {
-                let (from, to) = (*a $from *b, *a $to *b);
-                if from != to && $crate::__mutfork::hit($mutant) { to } else { from }
+                #[allow(unused_imports)]
+                use $crate::__mutfork::{IsPure as _, MayBePure as _};
+                let pure = (&$crate::__mutfork::Operand(a)).pure()
+                    && (&$crate::__mutfork::Operand(b)).pure();
+                if !(pure && (*a $from *b) == (*a $to *b)) && $crate::__mutfork::hit($mutant) {
+                    *a $to *b
+                } else {
+                    *a $from *b
+                }
             }
         }
     };
@@ -74,19 +121,19 @@ macro_rules! compute {
     };
 }
 
+/// Asked before the operands, whose order depends on their types.
 macro_rules! assign {
     ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {
-        match $b {
-            b => if $crate::__mutfork::hit($mutant) { $a $to b } else { $a $from b },
-        }
+        if $crate::__mutfork::hit($mutant) { $a $to $b } else { $a $from $b }
     };
 }
 
-/// Asked before the right side, which one of the two forms does not run.
+/// Asked before the right side, which one of the two forms does not run. What the
+/// left side borrows is given back before that, as by `&&`: an `if` does so too.
 macro_rules! decide {
     ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {
-        match $a {
-            a => if $crate::__mutfork::hit($mutant) { a $to $b } else { a $from $b },
+        match [if $a { true } else { false }] {
+            [a] => if $crate::__mutfork::hit($mutant) { a $to $b } else { a $from $b },
         }
     };
 }

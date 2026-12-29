@@ -53,15 +53,27 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<String>) -> Result<()> {
 pub fn mutants(root: &Path, files: &[String]) -> Result<Vec<Mutant>> {
     let mut found = Vec::new();
     for file in files.iter().filter(|file| is_mutable(file)) {
-        let path = root.join(file);
-        if path.is_symlink() {
-            continue;
+        if let Some(source) = source(root, file)? {
+            found.extend(mutate::find(file, &source)?);
         }
-        let source =
-            fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        found.extend(mutate::find(file, &source)?);
     }
     Ok(found)
+}
+
+/// The text of one of the project's files, or `None` for a link: what it leads to
+/// may be somebody else's, and is neither changed nor sent anywhere.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read.
+pub fn source(root: &Path, file: &str) -> Result<Option<String>> {
+    let path = root.join(file);
+    if path.is_symlink() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path);
+    text.map(Some)
+        .with_context(|| format!("cannot read {}", path.display()))
 }
 
 fn is_mutable(file: &str) -> bool {

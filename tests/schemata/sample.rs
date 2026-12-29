@@ -1,6 +1,7 @@
 //! Operators in every kind of place, each of which writes down what it did.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::fmt::Debug;
 use std::ops::{Add, AddAssign, Not, Sub, SubAssign};
 use std::panic::catch_unwind;
@@ -61,6 +62,23 @@ impl Not for Mask {
     }
 }
 
+/// Counts how often it is compared, and so must not be compared once too often.
+#[derive(Debug)]
+struct Watched<'a>(i32, &'a RefCell<u32>);
+
+impl PartialEq for Watched<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.partial_cmp(other) == Some(Ordering::Equal)
+    }
+}
+
+impl PartialOrd for Watched<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        *self.1.borrow_mut() += 1;
+        Some(self.0.cmp(&other.0))
+    }
+}
+
 fn arithmetic(a: i64, b: i64) -> i64 {
     // The product first, and the sum of three from the left.
     seen(a) + seen(b) * 3 - (a - b) % 7 / 2 + -a
@@ -79,8 +97,33 @@ fn lazy(a: bool, b: bool, c: bool) -> bool {
     seen(a) && seen(b) || !seen(c) && seen(true)
 }
 
+fn joined(a: bool, b: bool, c: bool) -> [bool; 4] {
+    [
+        seen(a) && seen(b) && seen(c),
+        seen(a) || seen(b) || seen(c),
+        seen(a) || seen(b) && seen(c),
+        (seen(a) || seen(b)) && seen(c),
+    ]
+}
+
+fn locked(values: &Mutex<Vec<i32>>) -> bool {
+    // The lock of one side is let go before the other side is asked.
+    let free = || seen(values.try_lock().is_ok());
+    values.lock().unwrap().len() > 2 && free() || values.lock().unwrap().is_empty() || free()
+}
+
+fn watched(a: &Watched, b: &Watched) -> (bool, bool, u32) {
+    let (less, same) = (a < b, a == b);
+    (less, same, *a.1.borrow())
+}
+
+/// Which side comes first is another matter than with numbers.
+fn added<T: AddAssign<U> + SubAssign<U>, U: Copy>(all: &mut [T], more: &[U]) {
+    let at = |index: usize| seen(index);
+    all[at(0)] += more[at(1)];
+}
+
 fn borrowed(values: &Mutex<Vec<i32>>, cell: &RefCell<i32>) -> bool {
-    // The lock is held until the whole condition is known, and not after.
     if values.lock().unwrap().len() > 2 && *cell.borrow() < 9 {
         *cell.borrow_mut() += 1;
         values.lock().unwrap().push(7);
@@ -163,7 +206,21 @@ fn main() {
     for bits in 0..8 {
         let bit = |n: u8| bits & (1 << n) != 0;
         shown("lazy", || lazy(bit(0), bit(1), bit(2)));
+        shown("joined", || joined(bit(0), bit(1), bit(2)));
     }
+    shown("locked", || {
+        [vec![], vec![1], vec![1, 2, 3]].map(|values| locked(&Mutex::new(values)))
+    });
+    shown("watched", || {
+        let count = RefCell::new(0);
+        let of = |value| Watched(value, &count);
+        [(1, 2), (2, 2), (3, 2)].map(|(a, b)| watched(&of(a), &of(b)))
+    });
+    shown("added", || {
+        let mut all = [5, 6];
+        added(&mut all, &[3, 4]);
+        all
+    });
     shown("borrowed", || {
         let (values, cell) = (Mutex::new(vec![1, 2, 3]), RefCell::new(8));
         let first = borrowed(&values, &cell);

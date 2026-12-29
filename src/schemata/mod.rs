@@ -19,6 +19,7 @@ use syn::{
 };
 
 use crate::mutate::{self, Mutant};
+use crate::project;
 
 const RUNTIME: &str = include_str!("runtime.rs");
 /// Where the runtime goes in the project. No file is made beside the project's
@@ -73,9 +74,9 @@ impl Schemata {
             if places.is_none() && !is_root {
                 continue;
             }
-            let path = root.join(file);
-            let text = std::fs::read_to_string(&path)
-                .with_context(|| format!("cannot read {}", path.display()))?;
+            let Some(text) = project::source(root, file)? else {
+                continue;
+            };
             let sites = match places {
                 Some(places) => sites(file, &text, places)?,
                 None => Vec::new(),
@@ -86,6 +87,17 @@ impl Schemata {
                 sites,
             };
             sources.insert(file.clone(), source);
+        }
+        // The runtime needs `std`, and so do all files of a crate that has it.
+        let without: Vec<String> = sources
+            .iter()
+            .filter(|(_, source)| source.root && has_no_std(&source.text))
+            .map(|(file, _)| crate_dir(file).to_owned())
+            .collect();
+        for (file, source) in &mut sources {
+            if without.iter().any(|dir| file.starts_with(dir)) {
+                source.sites.clear();
+            }
         }
         let count = mutants.len();
         Ok(Self { count, sources })
@@ -101,12 +113,15 @@ impl Schemata {
     pub fn files(&self) -> Vec<(String, String)> {
         let socket = mutfork_guest::HOOK_SOCKET;
         let runtime = format!(
-            "{RUNTIME}\nconst COUNT: usize = {};\nconst SOCKET: &str = {socket:?};\n",
-            self.count
+            "{RUNTIME}\nconst COUNT: usize = {};\nconst SOCKET: &str = {socket:?};\n\
+             const UNANSWERED: &str = {:?};\n",
+            self.count,
+            mutfork_guest::UNANSWERED
         );
         let switched = self.sources.iter().map(|(file, source)| {
             let mut text = switched(&source.text, &source.sites);
-            if source.root {
+            // A crate without a mutant stays as it is.
+            if source.root && self.has_sites(crate_dir(file)) {
                 let up = "../".repeat(file.matches('/').count());
                 text.push_str(&format!(
                     "\n#[path = \"{up}{RUNTIME_FILE}\"]\nmod __mutfork;\n"
@@ -117,6 +132,14 @@ impl Schemata {
         switched
             .chain([(RUNTIME_FILE.to_owned(), runtime)])
             .collect()
+    }
+
+    fn has_sites(&self, dir: &str) -> bool {
+        let mut inside = self
+            .sources
+            .iter()
+            .filter(|(file, _)| file.starts_with(dir));
+        inside.any(|(_, source)| !source.sites.is_empty())
     }
 
     /// The same files as the project has them.
@@ -136,7 +159,7 @@ impl Schemata {
     /// lines. All of them when it does not say: then the build tells nothing.
     pub fn blamed(&self, output: &str) -> BTreeSet<usize> {
         let mut blamed = BTreeSet::new();
-        for (file, line) in blamed_lines(output) {
+        for (file, line) in blamed_lines(&uncoloured(output)) {
             let sites = self.sources.get(file).into_iter();
             let sites = sites.flat_map(|source| &source.sites);
             let here = sites.filter(|site| site.lines.contains(&line));
@@ -160,6 +183,33 @@ fn is_root(file: &str) -> bool {
         [.., "src", "bin", _, "main.rs"] => true,
         _ => false,
     }
+}
+
+/// The directory that all of a crate's modules are in, from the file it starts in.
+/// The programs beside a library count as one crate with it.
+fn crate_dir(root: &str) -> &str {
+    let end = root.rfind("src/").map_or(0, |at| at + "src/".len());
+    &root[..end]
+}
+
+/// Whether the crate does without `std`, be it only in some builds.
+// shortcut: an attribute over several lines is not seen. Then nothing of the crate
+// builds with the runtime, and all mutants are tried one build at a time.
+fn has_no_std(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim_start);
+    lines.any(|line| line.starts_with("#![") && line.contains("no_std"))
+}
+
+/// The text without what makes a terminal show it in colours, which cargo adds when
+/// `CARGO_TERM_COLOR` says so.
+fn uncoloured(text: &str) -> String {
+    let mut parts = text.split("\x1b[");
+    let mut plain = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|c: char| ('@'..='~').contains(&c));
+        plain.push_str(end.map_or("", |end| &part[end + 1..]));
+    }
+    plain
 }
 
 /// The lines that rustc's errors, but not its warnings, point at.
@@ -239,6 +289,17 @@ struct Finder {
     sites: Vec<Site>,
 }
 
+/// Whether this is `a && b` or `a || b`, as `like` is, and has no brackets.
+fn is_same(expr: &Expr, like: &BinOp) -> bool {
+    let Expr::Binary(ExprBinary { op, .. }) = expr else {
+        return false;
+    };
+    matches!(
+        (op, like),
+        (BinOp::And(_), BinOp::And(_)) | (BinOp::Or(_), BinOp::Or(_))
+    )
+}
+
 impl Finder {
     /// Notes the site of the operator, if it is one of the mutants'.
     fn add(
@@ -305,6 +366,17 @@ impl<'ast> Visit<'ast> for Finder {
     fn visit_expr_binary(&mut self, node: &'ast ExprBinary) {
         let (left, right) = (node.left.span(), node.right.span());
         let chain = has_let(&node.left) || has_let(&node.right);
+        // `&&` binds tighter than `||`, so in a chain the mutant is another
+        // expression than the one with only this operator switched. Such a mutant
+        // needs a build of its own: `a && b && c` with `||` first is
+        // `a || (b && c)`, and `a || b || c` with `&&` last is `a || (b && c)`.
+        if is_same(&node.left, &node.op) {
+            let regrouped = match (&node.op, &*node.left) {
+                (BinOp::And(_), Expr::Binary(left)) => &left.op,
+                _ => &node.op,
+            };
+            self.places.remove(&regrouped.span().byte_range().start);
+        }
         if let Some((kind, original, replacement)) = switch(&node.op).filter(|_| !chain) {
             let operator = node.op.span().byte_range();
             let whole = left.byte_range().start..right.byte_range().end;
@@ -371,5 +443,82 @@ impl<'ast> Visit<'ast> for Finder {
         if !matches!(node, GenericArgument::Const(_)) {
             visit::visit_generic_argument(self, node);
         }
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+mod tests {
+    use super::*;
+
+    /// What an expression of `&&`, `||` and names comes to, and the names it asked.
+    fn decide(expr: &Expr, switched: Option<usize>, values: u32) -> (bool, String) {
+        match expr {
+            Expr::Path(path) => {
+                let name = path.path.get_ident().unwrap().to_string();
+                let bit = name.bytes().next().unwrap() - b'a';
+                (values >> bit & 1 == 1, name)
+            }
+            Expr::Binary(ExprBinary {
+                left, op, right, ..
+            }) => {
+                let here = switched == Some(op.span().byte_range().start);
+                let is_and = matches!(op, BinOp::And(_)) != here;
+                let (value, mut asked) = decide(left, switched, values);
+                if value != is_and {
+                    return (value, asked);
+                }
+                let (value, more) = decide(right, switched, values);
+                asked.push_str(&more);
+                (value, asked)
+            }
+            _ => panic!("no such expression here"),
+        }
+    }
+
+    /// All chains of three and four operands, each mutant, all values.
+    #[test]
+    fn a_switched_chain_is_the_mutant_that_the_text_is() {
+        let parsed = |text: &str| syn::parse_str::<Expr>(text).unwrap();
+        for (operators, which) in (2..=3).flat_map(|n| (0..1 << n).map(move |which| (n, which))) {
+            let mut chain = "a".to_owned();
+            for index in 0..operators {
+                let operator = if which >> index & 1 == 1 { "&&" } else { "||" };
+                chain.push_str(&format!(" {operator} {}", char::from(b'b' + index)));
+            }
+            let head = "fn f() -> bool { ";
+            let text = format!("{head}{chain} }}");
+            let mutants = mutate::find("src/lib.rs", &text).unwrap();
+            let places = mutants.iter().enumerate();
+            let places = places.map(|(index, mutant)| (mutant.offset(), index + 1));
+            let sites = sites("src/lib.rs", &text, places.collect()).unwrap();
+            for (index, mutant) in mutants.iter().enumerate() {
+                let mutated = mutant.mutated();
+                let mutated = &mutated[head.len()..mutated.len() - 2];
+                let at = mutant.offset() - head.len();
+                let same = (0..16).all(|values| {
+                    decide(&parsed(&chain), Some(at), values)
+                        == decide(&parsed(mutated), None, values)
+                });
+                let switched = sites.iter().any(|site| site.mutant == index + 1);
+                assert_eq!(switched, same, "{chain} as {mutated}");
+            }
+        }
+    }
+
+    #[test]
+    fn colours_do_not_hide_which_line_an_error_is_about() {
+        let output = "\x1b[0m\x1b[1m\x1b[38;5;9merror[E0600]\x1b[0m: no\n   \
+                      \x1b[1m\x1b[94m--> \x1b[0msrc/lib.rs:35:5\n";
+        assert_eq!(blamed_lines(output), []);
+        assert_eq!(blamed_lines(&uncoloured(output)), [("src/lib.rs", 35)]);
+    }
+
+    #[test]
+    fn a_crate_has_the_modules_beside_the_file_it_starts_in() {
+        assert_eq!(crate_dir("src/lib.rs"), "src/");
+        assert_eq!(crate_dir("crates/a/src/bin/b/main.rs"), "crates/a/src/");
+        assert!(has_no_std("//! It.\n#![cfg_attr(not(test), no_std)]\n"));
+        assert!(!has_no_std("// no_std is not for us\n"));
     }
 }

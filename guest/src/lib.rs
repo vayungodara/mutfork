@@ -29,4 +29,7 @@ pub mod proto {
 /// The name the cluster's configuration gives this guest service.
 pub const SERVICE: &str = "mutfork";
 /// Where the tests ask. The runtime that mutfork adds to them has the same path.
-pub const HOOK_SOCKET: &str = "/run/mutfork.sock";
+/// One that gets no answer makes a directory of this name and [`UNANSWERED`].
+pub const HOOK_SOCKET: &str = "/run/mutfork/hook";
+/// What the mark of a test that got no answer has after the socket's name.
+pub const UNANSWERED: &str = ".unanswered";
