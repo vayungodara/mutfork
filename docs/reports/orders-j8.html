@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>postgres-orders: mutation testing on VM forks</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f9f9f9, #0b0b0b);
+  --surface: light-dark(#ffffff, #191919);
+  --ink: light-dark(#191919, #efefef);
+  --quiet: light-dark(#5f5f5f, #a3a3a3);
+  --line: light-dark(#e7e7e7, #303030);
+  --base: light-dark(#c2c2c2, #474747);
+  --killed: #0aac23;
+  --timeout: light-dark(#6a4ce2, #9887ef);
+  --survived: #dc3c3d;
+  --unviable: light-dark(#8a8a8a, #7a7a7a);
+  --error: light-dark(#191919, #efefef);
+  --capture: light-dark(#c2408f, #d0569f);
+  --fork: light-dark(#257de0, #338ced);
+  --build: light-dark(#f47230, #e76624);
+  --test: light-dark(#00b894, #00a888);
+  --cleanup: light-dark(#f2a600, #d28e05);
+  --gone: light-dark(#fdeceb, #3a1d1d);
+  --gone-mark: light-dark(#f7bcba, #7c2c2c);
+  --new: light-dark(#e6f6e8, #15301a);
+  --new-mark: light-dark(#a5dfac, #1f6a2c);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+::selection { background: var(--fork); color: #fff; }
+:focus-visible { outline: 2px solid var(--fork); outline-offset: 2px; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  scrollbar-color: var(--base) transparent;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 40px 24px 64px; }
+h1 { margin: 0; font-size: 30px; line-height: 1.2; letter-spacing: -0.02em; text-wrap: balance; }
+h2 { margin: 0 0 4px; font-size: 19px; letter-spacing: -0.01em; }
+h3 { margin: 0; padding: 10px 14px; font-size: 14px; font-weight: 500; }
+h3 code:first-child { margin-right: 12px; font-weight: 600; }
+p { max-width: 72ch; margin: 0 0 16px; color: var(--quiet); }
+header p { margin: 6px 0 0; }
+code { font-family: var(--mono); font-size: 0.92em; }
+section { margin-top: 48px; }
+.scroll { overflow-x: auto; }
+
+.figures {
+  display: grid;
+  grid-template-columns: 1.35fr repeat(4, 1fr);
+  margin: 28px 0 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.figures div { padding: 18px 20px; border-left: 1px solid var(--line); }
+.figures div:first-child { border-left: 0; }
+.figures dt { font-size: 13px; color: var(--quiet); }
+.figures dd { margin: 0; font-size: 13px; color: var(--quiet); }
+.figures dt + dd {
+  margin: 2px 0 4px;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.figures div:first-child dt + dd { font-size: 48px; line-height: 1.05; }
+
+.split { display: flex; gap: 2px; height: 28px; margin-top: 12px; }
+.split span {
+  flex-basis: 0;
+  min-width: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 28px;
+  color: #fff;
+}
+.split .killed { background: var(--killed); }
+.split .timeout { background: var(--timeout); }
+.split .survived { background: var(--survived); }
+.split .unviable { background: var(--unviable); }
+.split .error { background: var(--error); color: var(--surface); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--quiet); }
+.legend b { color: var(--ink); }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.key { width: 12px; height: 12px; border-radius: 3px; }
+.icon { flex: none; width: 14px; height: 14px; fill: currentColor; }
+.icon.killed { color: var(--killed); }
+.icon.timeout { color: var(--timeout); }
+.icon.survived { color: var(--survived); }
+.icon.unviable { color: var(--unviable); }
+.icon.error { color: var(--error); }
+symbol path:not(.body) { fill: none; stroke: var(--surface); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+article { margin-top: 16px; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.diff { width: 100%; border-collapse: collapse; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.65; }
+.diff td { padding: 0 8px; font-family: var(--mono); color: var(--quiet); }
+.diff td:first-child { width: 1%; padding-left: 14px; text-align: right; font-variant-numeric: tabular-nums; user-select: none; }
+.diff td:nth-child(2) { width: 1%; user-select: none; }
+.diff td:last-child { padding-right: 14px; white-space: pre; color: var(--ink); }
+.diff td code { font-size: inherit; }
+.diff .gone { background: var(--gone); }
+.diff .new { background: var(--new); }
+.diff .gone td, .diff .new td { color: var(--ink); }
+.diff mark { padding: 1px 0; border-radius: 3px; color: inherit; background: var(--gone-mark); }
+.diff .new mark { background: var(--new-mark); }
+
+.plot { position: relative; height: 200px; margin: 20px 0 0 44px; }
+.grid { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--line); }
+.grid:first-child { border-color: var(--base); }
+.grid span { position: absolute; right: 100%; padding-right: 8px; transform: translateY(-50%); font: 12px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--quiet); }
+.bars { position: absolute; inset: 0 88px 0 0; display: flex; }
+.bars span { flex: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; padding: 0 1px; }
+.bars i { width: 100%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--fork); }
+.bars span:hover i, .lane span:hover { filter: brightness(1.12); }
+.limit { position: absolute; inset-inline: 0; height: 0; border-top: 1.5px dashed var(--quiet); pointer-events: none; }
+.limit span { position: absolute; right: 0; font: 12px/1 system-ui, sans-serif; color: var(--ink); }
+/* One under its line and one over it, so that two close lines keep both names. */
+.p50 span { top: 4px; }
+.p95 span { bottom: 4px; }
+
+.lanes { margin-top: 16px; }
+.lane { position: relative; height: 22px; margin-bottom: 6px; }
+.lane span { position: absolute; top: 0; bottom: 0; display: flex; padding-right: 2px; }
+.lane i { flex-basis: 0; min-width: 0; }
+.lane i:first-child { border-radius: 4px 0 0 4px; }
+.lane i:last-child { border-radius: 0 4px 4px 0; }
+.capture { background: var(--capture); }
+.fork { background: var(--fork); }
+.build { background: var(--build); }
+.test { background: var(--test); }
+.cleanup { background: var(--cleanup); }
+.axis { position: relative; height: 24px; border-top: 1px solid var(--base); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--quiet); }
+.axis span { position: absolute; top: 4px; transform: translateX(-50%); white-space: nowrap; }
+.axis span:first-child { transform: none; }
+
+.results { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 13px; }
+.results th, .results td { padding: 7px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.results th { padding: 0; white-space: nowrap; border-color: var(--base); }
+.results button { width: 100%; padding: 7px 10px; font: inherit; font-weight: 600; text-align: inherit; color: var(--quiet); background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.results button:hover { color: var(--ink); }
+.results th[aria-sort] button { color: var(--ink); }
+.results th[aria-sort="ascending"] button::after { content: " \2191"; }
+.results th[aria-sort="descending"] button::after { content: " \2193"; }
+.results :is(th, td):nth-child(n + 6), .results :is(th, td):first-child { text-align: right; font-variant-numeric: tabular-nums; }
+.results td:nth-child(3), .results td:nth-child(4), .outcome { white-space: nowrap; }
+.results td:nth-child(5) { min-width: 260px; color: var(--quiet); overflow-wrap: anywhere; }
+.outcome { display: inline-flex; align-items: center; gap: 6px; }
+.results tbody tr:hover { background: var(--surface); }
+
+footer { margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--line); font-size: 13px; }
+footer h2 { font-size: 15px; }
+footer dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 20px; margin: 12px 0 20px; }
+footer dt { color: var(--quiet); }
+footer dd { margin: 0; overflow-wrap: anywhere; }
+
+#tip { position: fixed; z-index: 1; padding: 6px 10px; border-radius: 6px; font-size: 13px; line-height: 1.45; white-space: pre; pointer-events: none; color: var(--page); background: var(--ink); }
+
+@media (max-width: 900px) {
+  .figures { grid-template-columns: 1fr 1fr; }
+  .figures div { border-left: 0; border-top: 1px solid var(--line); }
+  .figures div:first-child { grid-column: 1 / -1; border-top: 0; }
+}
+@media (max-width: 480px) {
+  main { padding: 24px 16px 48px; }
+  footer dl { grid-template-columns: 1fr; gap: 0; }
+  footer dd { margin-bottom: 8px; }
+}
+@media print {
+  .scroll { overflow: visible; }
+  article, .lane, .plot { break-inside: avoid; }
+  .split span, .bars i, .lane i, .key, .diff tr, .diff mark { print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="killed" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3 7 10.5l4.2-4.8"/></symbol>
+<symbol id="timeout" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path d="M8 4.4V8l2.4 1.8"/></symbol>
+<symbol id="survived" viewBox="0 0 16 16"><path class="body" d="M8 1.2 15.2 14H.8Z"/><path d="M8 6v3.6M8 11.7v.1"/></symbol>
+<symbol id="unviable" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path d="M5 8h6"/></symbol>
+<symbol id="error" viewBox="0 0 16 16"><rect x="1" y="1" width="14" height="14" rx="3"/><path d="m5.4 5.4 5.2 5.2m0-5.2-5.2 5.2"/></symbol>
+</svg>
+<main>
+<header>
+<h1>postgres-orders</h1>
+<p>26 mutants tested by <b>mutfork</b>, in one build and one run of the tests, with a live fork of the VM wherever one first made a difference, but for 2 built and tested alone, 8 at a time. <time data-unix="1798546633"></time></p>
+</header>
+<dl class="figures">
+<div><dt>Mutation score</dt><dd>88.5%</dd><dd>23 of 26 viable mutants noticed</dd></div>
+<div><dt>Fork latency, p50</dt><dd>779 ms</dd><dd>p95 1.0 s, max 1.2 s</dd></div>
+<div><dt>Wall clock</dt><dd>31.0 s</dd><dd>all mutants, 8 at a time</dd></div>
+<div><dt>Prepared once</dt><dd>60.8 s</dd><dd>boot, setup and build, then reused by 23 forks</dd></div>
+<div><dt>Left on the cluster</dt><dd>0</dd><dd>VMs, disks, points and networks</dd></div>
+</dl>
+<section>
+<h2>Outcomes</h2>
+<div class="split"><span class="killed" style="flex-grow:23" tabindex="0" data-tip="23 killed" aria-label="23 killed">23</span><span class="survived" style="flex-grow:3" tabindex="0" data-tip="3 survived" aria-label="3 survived">3</span></div>
+<ul class="legend"><li><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed <b>23</b></li><li><svg class="icon timeout" aria-hidden="true"><use href="#timeout"/></svg> timeout <b>0</b></li><li><svg class="icon survived" aria-hidden="true"><use href="#survived"/></svg> survived <b>3</b></li><li><svg class="icon unviable" aria-hidden="true"><use href="#unviable"/></svg> unviable <b>0</b></li><li><svg class="icon error" aria-hidden="true"><use href="#error"/></svg> error <b>0</b></li></ul>
+</section>
+<section>
+<h2>Surviving mutants</h2>
+<p>The tests still pass with any of these changes in place. Each one is a behaviour that nothing checks.</p>
+<article>
+<h3><code>src/lib.rs:49</code> <code>&gt;=</code> became <code>&gt;</code></h3>
+<div class="scroll"><table class="diff"><tbody>
+<tr class=""><td>46</td><td></td><td><code></code></td></tr>
+<tr class=""><td>47</td><td></td><td><code>/// What it costs to ship goods for this many cents.</code></td></tr>
+<tr class=""><td>48</td><td></td><td><code>pub fn shipping(goods: i64) -&gt; i64 {</code></td></tr>
+<tr class="gone"><td>49</td><td>−</td><td><code>    if goods <mark>&gt;=</mark> FREE_SHIPPING { 0 } else { SHIPPING }</code></td></tr>
+<tr class="new"><td>49</td><td>+</td><td><code>    if goods <mark>&gt;</mark> FREE_SHIPPING { 0 } else { SHIPPING }</code></td></tr>
+<tr class=""><td>50</td><td></td><td><code>}</code></td></tr>
+<tr class=""><td>51</td><td></td><td><code></code></td></tr>
+<tr class=""><td>52</td><td></td><td><code>/// What this many of a product cost together.</code></td></tr>
+</tbody></table></div>
+</article>
+<article>
+<h3><code>src/lib.rs:55</code> <code>&gt;=</code> became <code>&gt;</code></h3>
+<div class="scroll"><table class="diff"><tbody>
+<tr class=""><td>52</td><td></td><td><code>/// What this many of a product cost together.</code></td></tr>
+<tr class=""><td>53</td><td></td><td><code>pub fn cost(price: i64, quantity: i64) -&gt; i64 {</code></td></tr>
+<tr class=""><td>54</td><td></td><td><code>    let full = price * quantity;</code></td></tr>
+<tr class="gone"><td>55</td><td>−</td><td><code>    if quantity <mark>&gt;=</mark> BULK {</code></td></tr>
+<tr class="new"><td>55</td><td>+</td><td><code>    if quantity <mark>&gt;</mark> BULK {</code></td></tr>
+<tr class=""><td>56</td><td></td><td><code>        full - full / 10</code></td></tr>
+<tr class=""><td>57</td><td></td><td><code>    } else {</code></td></tr>
+<tr class=""><td>58</td><td></td><td><code>        full</code></td></tr>
+</tbody></table></div>
+</article>
+<article>
+<h3><code>src/lib.rs:180</code> <code>&gt;</code> became <code>&gt;=</code></h3>
+<div class="scroll"><table class="diff"><tbody>
+<tr class=""><td>177</td><td></td><td><code>            let found = found.first().ok_or(Error::Refused)?;</code></td></tr>
+<tr class=""><td>178</td><td></td><td><code>            let (paid, refunded, days) = (found.int(0)?, found.int(1)?, found.int(2)?);</code></td></tr>
+<tr class=""><td>179</td><td></td><td><code>            let left = paid - refunded;</code></td></tr>
+<tr class="gone"><td>180</td><td>−</td><td><code>            if days &lt; 0 || amount &lt;= 0 || amount &gt; left || days <mark>&gt;</mark> RETURN_DAYS {</code></td></tr>
+<tr class="new"><td>180</td><td>+</td><td><code>            if days &lt; 0 || amount &lt;= 0 || amount &gt; left || days <mark>&gt;=</mark> RETURN_DAYS {</code></td></tr>
+<tr class=""><td>181</td><td></td><td><code>                return Err(Error::Refused);</code></td></tr>
+<tr class=""><td>182</td><td></td><td><code>            }</code></td></tr>
+<tr class=""><td>183</td><td></td><td><code>            let sql = &quot;UPDATE payments SET refunded_cents = $2 WHERE order_id = $1&quot;;</code></td></tr>
+</tbody></table></div>
+</article>
+</section>
+<section>
+<h2>Fork latency</h2>
+<p>Milliseconds from asking for a fork until it runs, its copy of the disk included. 23 forks, fastest first; the mean is 798 ms.</p>
+<div class="plot"><i class="grid" style="bottom:0.00%"><span>0</span></i><i class="grid" style="bottom:33.33%"><span>500</span></i><i class="grid" style="bottom:66.67%"><span>1000</span></i><i class="grid" style="bottom:100.00%"><span>1500</span></i><div class="bars"><span tabindex="0" data-tip="317 ms, mutant 21" aria-label="317 ms, mutant 21"><i style="height:21.18%"></i></span><span tabindex="0" data-tip="379 ms, mutant 19" aria-label="379 ms, mutant 19"><i style="height:25.31%"></i></span><span tabindex="0" data-tip="528 ms, mutant 6" aria-label="528 ms, mutant 6"><i style="height:35.26%"></i></span><span tabindex="0" data-tip="604 ms, mutant 13" aria-label="604 ms, mutant 13"><i style="height:40.32%"></i></span><span tabindex="0" data-tip="665 ms, mutant 12" aria-label="665 ms, mutant 12"><i style="height:44.39%"></i></span><span tabindex="0" data-tip="713 ms, mutant 7" aria-label="713 ms, mutant 7"><i style="height:47.55%"></i></span><span tabindex="0" data-tip="715 ms, mutant 25" aria-label="715 ms, mutant 25"><i style="height:47.71%"></i></span><span tabindex="0" data-tip="756 ms, mutant 11" aria-label="756 ms, mutant 11"><i style="height:50.42%"></i></span><span tabindex="0" data-tip="760 ms, mutant 15" aria-label="760 ms, mutant 15"><i style="height:50.67%"></i></span><span tabindex="0" data-tip="766 ms, mutant 9" aria-label="766 ms, mutant 9"><i style="height:51.11%"></i></span><span tabindex="0" data-tip="779 ms, mutant 17" aria-label="779 ms, mutant 17"><i style="height:51.94%"></i></span><span tabindex="0" data-tip="779 ms, mutant 16" aria-label="779 ms, mutant 16"><i style="height:52.00%"></i></span><span tabindex="0" data-tip="781 ms, mutant 14" aria-label="781 ms, mutant 14"><i style="height:52.10%"></i></span><span tabindex="0" data-tip="826 ms, mutant 24" aria-label="826 ms, mutant 24"><i style="height:55.12%"></i></span><span tabindex="0" data-tip="845 ms, mutant 26" aria-label="845 ms, mutant 26"><i style="height:56.37%"></i></span><span tabindex="0" data-tip="853 ms, mutant 10" aria-label="853 ms, mutant 10"><i style="height:56.87%"></i></span><span tabindex="0" data-tip="980 ms, mutant 2" aria-label="980 ms, mutant 2"><i style="height:65.35%"></i></span><span tabindex="0" data-tip="988 ms, mutant 8" aria-label="988 ms, mutant 8"><i style="height:65.90%"></i></span><span tabindex="0" data-tip="994 ms, mutant 20" aria-label="994 ms, mutant 20"><i style="height:66.33%"></i></span><span tabindex="0" data-tip="1.0 s, mutant 23" aria-label="1.0 s, mutant 23"><i style="height:68.88%"></i></span><span tabindex="0" data-tip="1.0 s, mutant 5" aria-label="1.0 s, mutant 5"><i style="height:69.00%"></i></span><span tabindex="0" data-tip="1.0 s, mutant 18" aria-label="1.0 s, mutant 18"><i style="height:69.42%"></i></span><span tabindex="0" data-tip="1.2 s, mutant 4" aria-label="1.2 s, mutant 4"><i style="height:80.98%"></i></span></div><i class="limit p50" style="bottom:52.00%"><span>p50 779 ms</span></i><i class="limit p95" style="bottom:69.38%"><span>p95 1.0 s</span></i></div>
+</section>
+<section>
+<h2>Where the time went</h2>
+<p>Every row is one of the parallel workers, and every block one mutant in its fork, over the seconds of the run.</p>
+<ul class="legend"><li><i class="key capture"></i> capture</li><li><i class="key fork"></i> fork</li><li><i class="key build"></i> build</li><li><i class="key test"></i> tests</li><li><i class="key cleanup"></i> removal</li></ul>
+<div class="lanes">
+<div class="lane"><span tabindex="0" data-tip="Mutant 8, killed: 7.4 s
+capture 129 ms
+fork 988 ms
+test 5.8 s
+cleanup 293 ms" aria-label="Mutant 8, killed: 7.4 s
+capture 129 ms
+fork 988 ms
+test 5.8 s
+cleanup 293 ms" style="left:73.608%;width:23.869%"><i class="capture" style="flex-grow:0.1294"></i><i class="fork" style="flex-grow:0.9884"></i><i class="test" style="flex-grow:5.8234"></i><i class="cleanup" style="flex-grow:0.2933"></i></span><span tabindex="0" data-tip="Mutant 18, killed: 9.7 s
+capture 221 ms
+fork 1.0 s
+test 7.9 s
+cleanup 368 ms" aria-label="Mutant 18, killed: 9.7 s
+capture 221 ms
+fork 1.0 s
+test 7.9 s
+cleanup 368 ms" style="left:42.236%;width:31.188%"><i class="capture" style="flex-grow:0.2220"></i><i class="fork" style="flex-grow:1.0413"></i><i class="test" style="flex-grow:7.9262"></i><i class="cleanup" style="flex-grow:0.3685"></i></span><span tabindex="0" data-tip="Mutant 19, killed: 13.0 s
+fork 379 ms
+build 4.5 s
+test 7.8 s
+cleanup 401 ms" aria-label="Mutant 19, killed: 13.0 s
+fork 379 ms
+build 4.5 s
+test 7.8 s
+cleanup 401 ms" style="left:0.001%;width:42.008%"><i class="fork" style="flex-grow:0.3797"></i><i class="build" style="flex-grow:4.4958"></i><i class="test" style="flex-grow:7.7534"></i><i class="cleanup" style="flex-grow:0.4016"></i></span></div>
+<div class="lane"><span tabindex="0" data-tip="Mutant 20, killed: 9.7 s
+capture 139 ms
+fork 994 ms
+test 8.1 s
+cleanup 323 ms" aria-label="Mutant 20, killed: 9.7 s
+capture 139 ms
+fork 994 ms
+test 8.1 s
+cleanup 323 ms" style="left:43.545%;width:31.371%"><i class="capture" style="flex-grow:0.1399"></i><i class="fork" style="flex-grow:0.9950"></i><i class="test" style="flex-grow:8.1121"></i><i class="cleanup" style="flex-grow:0.3239"></i></span><span tabindex="0" data-tip="Mutant 21, killed: 13.2 s
+fork 317 ms
+build 4.6 s
+test 7.8 s
+cleanup 429 ms" aria-label="Mutant 21, killed: 13.2 s
+fork 317 ms
+build 4.6 s
+test 7.8 s
+cleanup 429 ms" style="left:0.001%;width:42.417%"><i class="fork" style="flex-grow:0.3177"></i><i class="build" style="flex-grow:4.6360"></i><i class="test" style="flex-grow:7.7741"></i><i class="cleanup" style="flex-grow:0.4296"></i></span><span tabindex="0" data-tip="Mutant 25, killed: 4.6 s
+capture 258 ms
+fork 715 ms
+test 3.3 s
+cleanup 262 ms" aria-label="Mutant 25, killed: 4.6 s
+capture 258 ms
+fork 715 ms
+test 3.3 s
+cleanup 262 ms" style="left:85.015%;width:14.985%"><i class="capture" style="flex-grow:0.2581"></i><i class="fork" style="flex-grow:0.7156"></i><i class="test" style="flex-grow:3.3338"></i><i class="cleanup" style="flex-grow:0.2621"></i></span></div>
+<div class="lane"><span tabindex="0" data-tip="Mutant 6, killed: 9.1 s
+capture 103 ms
+fork 528 ms
+test 8.1 s
+cleanup 303 ms" aria-label="Mutant 6, killed: 9.1 s
+capture 103 ms
+fork 528 ms
+test 8.1 s
+cleanup 303 ms" style="left:3.462%;width:29.251%"><i class="capture" style="flex-grow:0.1034"></i><i class="fork" style="flex-grow:0.5290"></i><i class="test" style="flex-grow:8.0626"></i><i class="cleanup" style="flex-grow:0.3037"></i></span><span tabindex="0" data-tip="Mutant 11, killed: 9.0 s
+capture 174 ms
+fork 756 ms
+test 7.6 s
+cleanup 331 ms" aria-label="Mutant 11, killed: 9.0 s
+capture 174 ms
+fork 756 ms
+test 7.6 s
+cleanup 331 ms" style="left:32.713%;width:29.055%"><i class="capture" style="flex-grow:0.1741"></i><i class="fork" style="flex-grow:0.7564"></i><i class="test" style="flex-grow:7.5583"></i><i class="cleanup" style="flex-grow:0.3319"></i></span><span tabindex="0" data-tip="Mutant 16, killed: 8.6 s
+capture 164 ms
+fork 779 ms
+test 7.1 s
+cleanup 424 ms" aria-label="Mutant 16, killed: 8.6 s
+capture 164 ms
+fork 779 ms
+test 7.1 s
+cleanup 424 ms" style="left:61.768%;width:27.652%"><i class="capture" style="flex-grow:0.1649"></i><i class="fork" style="flex-grow:0.7800"></i><i class="test" style="flex-grow:7.0916"></i><i class="cleanup" style="flex-grow:0.4243"></i></span></div>
+<div class="lane"><span tabindex="0" data-tip="Mutant 9, killed: 10.2 s
+capture 123 ms
+fork 766 ms
+test 8.8 s
+cleanup 354 ms" aria-label="Mutant 9, killed: 10.2 s
+capture 123 ms
+fork 766 ms
+test 8.8 s
+cleanup 354 ms" style="left:4.431%;width:32.841%"><i class="capture" style="flex-grow:0.1237"></i><i class="fork" style="flex-grow:0.7667"></i><i class="test" style="flex-grow:8.8336"></i><i class="cleanup" style="flex-grow:0.3548"></i></span><span tabindex="0" data-tip="Mutant 12, killed: 8.9 s
+capture 155 ms
+fork 665 ms
+test 7.7 s
+cleanup 320 ms" aria-label="Mutant 12, killed: 8.9 s
+capture 155 ms
+fork 665 ms
+test 7.7 s
+cleanup 320 ms" style="left:37.278%;width:28.841%"><i class="capture" style="flex-grow:0.1557"></i><i class="fork" style="flex-grow:0.6659"></i><i class="test" style="flex-grow:7.6671"></i><i class="cleanup" style="flex-grow:0.3207"></i></span><span tabindex="0" data-tip="Mutant 23, killed: 8.7 s
+capture 172 ms
+fork 1.0 s
+test 7.0 s
+cleanup 310 ms" aria-label="Mutant 23, killed: 8.7 s
+capture 172 ms
+fork 1.0 s
+test 7.0 s
+cleanup 310 ms" style="left:66.119%;width:27.900%"><i class="capture" style="flex-grow:0.1722"></i><i class="fork" style="flex-grow:1.0332"></i><i class="test" style="flex-grow:6.9854"></i><i class="cleanup" style="flex-grow:0.3109"></i></span></div>
+<div class="lane"><span tabindex="0" data-tip="Mutant 2, killed: 10.3 s
+capture 98 ms
+fork 980 ms
+test 8.7 s
+cleanup 328 ms" aria-label="Mutant 2, killed: 10.3 s
+capture 98 ms
+fork 980 ms
+test 8.7 s
+cleanup 328 ms" style="left:5.206%;width:33.163%"><i class="capture" style="flex-grow:0.0982"></i><i class="fork" style="flex-grow:0.9802"></i><i class="test" style="flex-grow:8.7409"></i><i class="cleanup" style="flex-grow:0.3282"></i></span><span tabindex="0" data-tip="Mutant 13, killed: 8.9 s
+capture 153 ms
+fork 604 ms
+test 7.7 s
+cleanup 361 ms" aria-label="Mutant 13, killed: 8.9 s
+capture 153 ms
+fork 604 ms
+test 7.7 s
+cleanup 361 ms" style="left:38.370%;width:28.716%"><i class="capture" style="flex-grow:0.1531"></i><i class="fork" style="flex-grow:0.6048"></i><i class="test" style="flex-grow:7.6909"></i><i class="cleanup" style="flex-grow:0.3619"></i></span><span tabindex="0" data-tip="Mutant 24, killed: 8.4 s
+capture 99 ms
+fork 826 ms
+test 7.0 s
+cleanup 329 ms" aria-label="Mutant 24, killed: 8.4 s
+capture 99 ms
+fork 826 ms
+test 7.0 s
+cleanup 329 ms" style="left:67.319%;width:27.078%"><i class="capture" style="flex-grow:0.1000"></i><i class="fork" style="flex-grow:0.8268"></i><i class="test" style="flex-grow:6.9538"></i><i class="cleanup" style="flex-grow:0.3296"></i></span></div>
+<div class="lane"><span tabindex="0" data-tip="Mutant 5, killed: 10.2 s
+capture 174 ms
+fork 1.0 s
+test 8.5 s
+cleanup 336 ms" aria-label="Mutant 5, killed: 10.2 s
+capture 174 ms
+fork 1.0 s
+test 8.5 s
+cleanup 336 ms" style="left:5.826%;width:33.038%"><i class="capture" style="flex-grow:0.1741"></i><i class="fork" style="flex-grow:1.0349"></i><i class="test" style="flex-grow:8.5100"></i><i class="cleanup" style="flex-grow:0.3361"></i></span><span tabindex="0" data-tip="Mutant 7, killed: 7.8 s
+capture 151 ms
+fork 713 ms
+test 6.5 s
+cleanup 280 ms" aria-label="Mutant 7, killed: 7.8 s
+capture 151 ms
+fork 713 ms
+test 6.5 s
+cleanup 280 ms" style="left:71.045%;width:25.199%"><i class="capture" style="flex-grow:0.1511"></i><i class="fork" style="flex-grow:0.7133"></i><i class="test" style="flex-grow:6.5024"></i><i class="cleanup" style="flex-grow:0.2809"></i></span><span tabindex="0" data-tip="Mutant 14, killed: 9.7 s
+capture 136 ms
+fork 781 ms
+test 8.3 s
+cleanup 403 ms" aria-label="Mutant 14, killed: 9.7 s
+capture 136 ms
+fork 781 ms
+test 8.3 s
+cleanup 403 ms" style="left:39.227%;width:31.401%"><i class="capture" style="flex-grow:0.1368"></i><i class="fork" style="flex-grow:0.7814"></i><i class="test" style="flex-grow:8.3301"></i><i class="cleanup" style="flex-grow:0.4032"></i></span></div>
+<div class="lane"><span tabindex="0" data-tip="Mutant 4, killed: 10.4 s
+capture 182 ms
+fork 1.2 s
+test 8.4 s
+cleanup 441 ms" aria-label="Mutant 4, killed: 10.4 s
+capture 182 ms
+fork 1.2 s
+test 8.4 s
+cleanup 441 ms" style="left:7.138%;width:33.545%"><i class="capture" style="flex-grow:0.1828"></i><i class="fork" style="flex-grow:1.2147"></i><i class="test" style="flex-grow:8.4218"></i><i class="cleanup" style="flex-grow:0.4415"></i></span><span tabindex="0" data-tip="Mutant 17, killed: 9.6 s
+capture 181 ms
+fork 779 ms
+test 8.2 s
+cleanup 370 ms" aria-label="Mutant 17, killed: 9.6 s
+capture 181 ms
+fork 779 ms
+test 8.2 s
+cleanup 370 ms" style="left:41.400%;width:31.074%"><i class="capture" style="flex-grow:0.1812"></i><i class="fork" style="flex-grow:0.7791"></i><i class="test" style="flex-grow:8.2174"></i><i class="cleanup" style="flex-grow:0.3702"></i></span><span tabindex="0" data-tip="Mutant 26, killed: 2.0 s
+capture 126 ms
+fork 845 ms
+test 669 ms
+cleanup 262 ms" aria-label="Mutant 26, killed: 2.0 s
+capture 126 ms
+fork 845 ms
+test 669 ms
+cleanup 262 ms" style="left:86.075%;width:6.508%"><i class="capture" style="flex-grow:0.1269"></i><i class="fork" style="flex-grow:0.8455"></i><i class="test" style="flex-grow:0.6691"></i><i class="cleanup" style="flex-grow:0.2624"></i></span></div>
+<div class="lane"><span tabindex="0" data-tip="Mutant 10, killed: 9.9 s
+capture 166 ms
+fork 853 ms
+test 8.2 s
+cleanup 548 ms" aria-label="Mutant 10, killed: 9.9 s
+capture 166 ms
+fork 853 ms
+test 8.2 s
+cleanup 548 ms" style="left:8.589%;width:31.974%"><i class="capture" style="flex-grow:0.1661"></i><i class="fork" style="flex-grow:0.8531"></i><i class="test" style="flex-grow:8.2200"></i><i class="cleanup" style="flex-grow:0.5483"></i></span><span tabindex="0" data-tip="Mutant 15, killed: 9.6 s
+capture 168 ms
+fork 760 ms
+test 8.1 s
+cleanup 430 ms" aria-label="Mutant 15, killed: 9.6 s
+capture 168 ms
+fork 760 ms
+test 8.1 s
+cleanup 430 ms" style="left:40.564%;width:30.959%"><i class="capture" style="flex-grow:0.1687"></i><i class="fork" style="flex-grow:0.7600"></i><i class="test" style="flex-grow:8.1070"></i><i class="cleanup" style="flex-grow:0.4306"></i></span></div>
+<div class="axis"><span style="left:0.00%">0 s</span><span style="left:32.24%">10 s</span><span style="left:64.48%">20 s</span><span style="left:96.71%">30 s</span></div>
+</div>
+</section>
+<section>
+<h2>All mutants</h2>
+<div class="scroll"><table class="results">
+<thead><tr><th scope="col"><button type="button">No.</button></th><th scope="col"><button type="button">Outcome</button></th><th scope="col"><button type="button">Place</button></th><th scope="col"><button type="button">Change</button></th><th scope="col"><button type="button">Caught by</button></th><th scope="col"><button type="button">Decided by</button></th><th scope="col"><button type="button">Fork, ms</button></th><th scope="col"><button type="button">Build, ms</button></th><th scope="col"><button type="button">Tests, ms</button></th><th scope="col"><button type="button">All, ms</button></th></tr></thead>
+<tbody>
+<tr><td data-sort="1">1</td><td data-sort="survived"><span class="outcome"><svg class="icon survived" aria-hidden="true"><use href="#survived"/></svg> survived</span></td><td data-sort="1"><code>src/lib.rs:49:14</code></td><td><code>&gt;=</code> became <code>&gt;</code></td><td></td><td>no difference</td><td data-sort="-1">–</td><td data-sort="-1">–</td><td data-sort="-1">–</td><td data-sort="0">0</td></tr>
+<tr><td data-sort="2">2</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="2"><code>src/lib.rs:54:22</code></td><td><code>*</code> became <code>/</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back, an_<wbr>order_<wbr>sets_<wbr>goods_<wbr>aside_<wbr>and_<wbr>is_<wbr>paid_<wbr>once, big_<wbr>orders_<wbr>ship_<wbr>free_<wbr>and_<wbr>many_<wbr>of_<wbr>one_<wbr>cost_<wbr>less</td><td>mid-test fork</td><td data-sort="980224">980</td><td data-sort="-1">–</td><td data-sort="8740909">8740</td><td data-sort="10286914">10286</td></tr>
+<tr><td data-sort="3">3</td><td data-sort="survived"><span class="outcome"><svg class="icon survived" aria-hidden="true"><use href="#survived"/></svg> survived</span></td><td data-sort="3"><code>src/lib.rs:55:17</code></td><td><code>&gt;=</code> became <code>&gt;</code></td><td></td><td>no difference</td><td data-sort="-1">–</td><td data-sort="-1">–</td><td data-sort="-1">–</td><td data-sort="0">0</td></tr>
+<tr><td data-sort="4">4</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="4"><code>src/lib.rs:56:14</code></td><td><code>-</code> became <code>+</code></td><td>big_<wbr>orders_<wbr>ship_<wbr>free_<wbr>and_<wbr>many_<wbr>of_<wbr>one_<wbr>cost_<wbr>less</td><td>mid-test fork</td><td data-sort="1214749">1214</td><td data-sort="-1">–</td><td data-sort="8421785">8421</td><td data-sort="10405545">10405</td></tr>
+<tr><td data-sort="5">5</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="5"><code>src/lib.rs:56:21</code></td><td><code>/</code> became <code>*</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back, big_<wbr>orders_<wbr>ship_<wbr>free_<wbr>and_<wbr>many_<wbr>of_<wbr>one_<wbr>cost_<wbr>less</td><td>mid-test fork</td><td data-sort="1034945">1034</td><td data-sort="-1">–</td><td data-sort="8509952">8509</td><td data-sort="10248084">10248</td></tr>
+<tr><td data-sort="6">6</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="6"><code>src/lib.rs:96:29</code></td><td><code>||</code> became <code>&amp;&amp;</code></td><td>an_<wbr>order_<wbr>that_<wbr>cannot_<wbr>be_<wbr>filled_<wbr>leaves_<wbr>nothing_<wbr>behind</td><td>mid-test fork</td><td data-sort="528974">528</td><td data-sort="-1">–</td><td data-sort="8062629">8062</td><td data-sort="9073484">9073</td></tr>
+<tr><td data-sort="7">7</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="7"><code>src/lib.rs:96:75</code></td><td><code>&lt;=</code> became <code>&lt;</code></td><td>an_<wbr>order_<wbr>that_<wbr>cannot_<wbr>be_<wbr>filled_<wbr>leaves_<wbr>nothing_<wbr>behind</td><td>mid-test fork</td><td data-sort="713291">713</td><td data-sort="-1">–</td><td data-sort="6502379">6502</td><td data-sort="7816418">7816</td></tr>
+<tr><td data-sort="8">8</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="8"><code>src/lib.rs:127:26</code></td><td><code>&lt;</code> became <code>&lt;=</code></td><td>eight_<wbr>buyers_<wbr>race_<wbr>for_<wbr>the_<wbr>last_<wbr>three</td><td>mid-test fork</td><td data-sort="988447">988</td><td data-sort="-1">–</td><td data-sort="5823372">5823</td><td data-sort="7404060">7404</td></tr>
+<tr><td data-sort="9">9</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="9"><code>src/lib.rs:132:41</code></td><td><code>-</code> became <code>+</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back, a_<wbr>request_<wbr>sent_<wbr>twice_<wbr>is_<wbr>one_<wbr>order, an_<wbr>order_<wbr>sets_<wbr>goods_<wbr>aside_<wbr>and_<wbr>is_<wbr>paid_<wbr>once, eight_<wbr>buyers_<wbr>race_<wbr>for_<wbr>the_<wbr>last_<wbr>three</td><td>mid-test fork</td><td data-sort="766668">766</td><td data-sort="-1">–</td><td data-sort="8833646">8833</td><td data-sort="10187110">10187</td></tr>
+<tr><td data-sort="10">10</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="10"><code>src/lib.rs:140:23</code></td><td><code>+=</code> became <code>-=</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back, a_<wbr>request_<wbr>sent_<wbr>twice_<wbr>is_<wbr>one_<wbr>order, an_<wbr>order_<wbr>sets_<wbr>goods_<wbr>aside_<wbr>and_<wbr>is_<wbr>paid_<wbr>once, eight_<wbr>buyers_<wbr>race_<wbr>for_<wbr>the_<wbr>last_<wbr>three</td><td>mid-test fork</td><td data-sort="853107">853</td><td data-sort="-1">–</td><td data-sort="8220018">8220</td><td data-sort="9918022">9918</td></tr>
+<tr><td data-sort="11">11</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="11"><code>src/lib.rs:142:31</code></td><td><code>+</code> became <code>-</code></td><td>an_<wbr>order_<wbr>sets_<wbr>goods_<wbr>aside_<wbr>and_<wbr>is_<wbr>paid_<wbr>once</td><td>mid-test fork</td><td data-sort="756368">756</td><td data-sort="-1">–</td><td data-sort="7558278">7558</td><td data-sort="9012551">9012</td></tr>
+<tr><td data-sort="12">12</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="12"><code>src/lib.rs:155:31</code></td><td><code>!=</code> became <code>==</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back, an_<wbr>order_<wbr>sets_<wbr>goods_<wbr>aside_<wbr>and_<wbr>is_<wbr>paid_<wbr>once</td><td>mid-test fork</td><td data-sort="665876">665</td><td data-sort="-1">–</td><td data-sort="7667147">7667</td><td data-sort="8946210">8946</td></tr>
+<tr><td data-sort="13">13</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="13"><code>src/lib.rs:155:44</code></td><td><code>||</code> became <code>&amp;&amp;</code></td><td>an_<wbr>order_<wbr>sets_<wbr>goods_<wbr>aside_<wbr>and_<wbr>is_<wbr>paid_<wbr>once</td><td>mid-test fork</td><td data-sort="604843">604</td><td data-sort="-1">–</td><td data-sort="7690889">7690</td><td data-sort="8907533">8907</td></tr>
+<tr><td data-sort="14">14</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="14"><code>src/lib.rs:155:61</code></td><td><code>!=</code> became <code>==</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back, an_<wbr>order_<wbr>sets_<wbr>goods_<wbr>aside_<wbr>and_<wbr>is_<wbr>paid_<wbr>once</td><td>mid-test fork</td><td data-sort="781430">781</td><td data-sort="-1">–</td><td data-sort="8330146">8330</td><td data-sort="9740472">9740</td></tr>
+<tr><td data-sort="15">15</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="15"><code>src/lib.rs:179:29</code></td><td><code>-</code> became <code>+</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>mid-test fork</td><td data-sort="760022">760</td><td data-sort="-1">–</td><td data-sort="8107026">8107</td><td data-sort="9603176">9603</td></tr>
+<tr><td data-sort="16">16</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="16"><code>src/lib.rs:180:21</code></td><td><code>&lt;</code> became <code>&lt;=</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>mid-test fork</td><td data-sort="779974">779</td><td data-sort="-1">–</td><td data-sort="7091610">7091</td><td data-sort="8577306">8577</td></tr>
+<tr><td data-sort="17">17</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="17"><code>src/lib.rs:180:25</code></td><td><code>||</code> became <code>&amp;&amp;</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>mid-test fork</td><td data-sort="779079">779</td><td data-sort="-1">–</td><td data-sort="8217438">8217</td><td data-sort="9638962">9638</td></tr>
+<tr><td data-sort="18">18</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="18"><code>src/lib.rs:180:35</code></td><td><code>&lt;=</code> became <code>&lt;</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>mid-test fork</td><td data-sort="1041316">1041</td><td data-sort="-1">–</td><td data-sort="7926228">7926</td><td data-sort="9674190">9674</td></tr>
+<tr><td data-sort="19">19</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="19"><code>src/lib.rs:180:40</code></td><td><code>||</code> became <code>&amp;&amp;</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>own build</td><td data-sort="379652">379</td><td data-sort="4495834">4495</td><td data-sort="7753421">7753</td><td data-sort="13030524">13030</td></tr>
+<tr><td data-sort="20">20</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="20"><code>src/lib.rs:180:50</code></td><td><code>&gt;</code> became <code>&gt;=</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>mid-test fork</td><td data-sort="994962">994</td><td data-sort="-1">–</td><td data-sort="8112076">8112</td><td data-sort="9730902">9730</td></tr>
+<tr><td data-sort="21">21</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="21"><code>src/lib.rs:180:57</code></td><td><code>||</code> became <code>&amp;&amp;</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>own build</td><td data-sort="317744">317</td><td data-sort="4635970">4635</td><td data-sort="7774081">7774</td><td data-sort="13157364">13157</td></tr>
+<tr><td data-sort="22">22</td><td data-sort="survived"><span class="outcome"><svg class="icon survived" aria-hidden="true"><use href="#survived"/></svg> survived</span></td><td data-sort="22"><code>src/lib.rs:180:65</code></td><td><code>&gt;</code> became <code>&gt;=</code></td><td></td><td>no difference</td><td data-sort="-1">–</td><td data-sort="-1">–</td><td data-sort="-1">–</td><td data-sort="0">0</td></tr>
+<tr><td data-sort="23">23</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="23"><code>src/lib.rs:184:48</code></td><td><code>+</code> became <code>-</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>mid-test fork</td><td data-sort="1033217">1033</td><td data-sort="-1">–</td><td data-sort="6985447">6985</td><td data-sort="8654296">8654</td></tr>
+<tr><td data-sort="24">24</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="24"><code>src/lib.rs:185:23</code></td><td><code>==</code> became <code>!=</code></td><td>a_<wbr>refund_<wbr>has_<wbr>limits_<wbr>and_<wbr>a_<wbr>full_<wbr>one_<wbr>puts_<wbr>the_<wbr>goods_<wbr>back</td><td>mid-test fork</td><td data-sort="826785">826</td><td data-sort="-1">–</td><td data-sort="6953849">6953</td><td data-sort="8399459">8399</td></tr>
+<tr><td data-sort="25">25</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="25"><code>src/lib.rs:226:22</code></td><td><code>+=</code> became <code>-=</code></td><td>old_<wbr>orders_<wbr>leave_<wbr>the_<wbr>live_<wbr>tables_<wbr>with_<wbr>all_<wbr>they_<wbr>have</td><td>mid-test fork</td><td data-sort="715615">715</td><td data-sort="-1">–</td><td data-sort="3333831">3333</td><td data-sort="4648114">4648</td></tr>
+<tr><td data-sort="26">26</td><td data-sort="killed"><span class="outcome"><svg class="icon killed" aria-hidden="true"><use href="#killed"/></svg> killed</span></td><td data-sort="26"><code>src/lib.rs:227:22</code></td><td><code>&lt;</code> became <code>&lt;=</code></td><td>old_<wbr>orders_<wbr>leave_<wbr>the_<wbr>live_<wbr>tables_<wbr>with_<wbr>all_<wbr>they_<wbr>have</td><td>mid-test fork</td><td data-sort="845493">845</td><td data-sort="-1">–</td><td data-sort="669075">669</td><td data-sort="2018672">2018</td></tr>
+</tbody>
+</table></div>
+</section>
+<footer>
+<h2>How it was run</h2>
+<dl>
+<dt>Image</dt><dd><code>docker.io/library/rust:1-slim</code></dd>
+<dt>Each VM</dt><dd>2 processors, 2G of memory</dd>
+<dt>Boot and upload</dt><dd>27.8 s</dd>
+<dt>Setup</dt><dd><code>sh setup.sh</code> in 29.5 s</dd>
+<dt>First build</dt><dd><code>cargo test --offline --no-run</code> in 3.4 s</dd>
+<dt>Capture of the live VM</dt><dd>2.1 s</dd>
+<dt>Tests</dt><dd><code>cargo test --offline</code>, given 20.0 s</dd>
+<dt>Run</dt><dd><code>79832dae7d4e4aadt23</code>, mutfork 0.1.0</dd>
+</dl>
+<p>A speedup here is always one run's wall clock against another's. The mutants' own times are not added up for it: forks that run together share the processors, so each takes longer, and the sum would count that as work done.</p>
+</footer>
+</main>
+<div id="tip" role="status" hidden></div>
+<script>
+for (const time of document.querySelectorAll("time[data-unix]")) {
+  time.textContent = new Date(time.dataset.unix * 1000).toLocaleString();
+}
+
+// Click a column's name to sort by it, and again to turn it round.
+for (const button of document.querySelectorAll(".results th button")) {
+  button.addEventListener("click", () => {
+    const head = button.parentElement;
+    const column = head.cellIndex;
+    const down = head.getAttribute("aria-sort") === "ascending";
+    for (const other of head.parentElement.cells) other.removeAttribute("aria-sort");
+    head.setAttribute("aria-sort", down ? "descending" : "ascending");
+    const value = (row) => row.cells[column].dataset.sort ?? row.cells[column].textContent;
+    const body = head.closest("table").tBodies[0];
+    const rows = [...body.rows].sort((a, b) =>
+      value(a).localeCompare(value(b), "en", { numeric: true }));
+    body.append(...(down ? rows.reverse() : rows));
+  });
+}
+
+// One tooltip for every mark, shown under the pointer or at the focused mark.
+const tip = document.getElementById("tip");
+const show = (mark, x, y) => {
+  tip.textContent = mark.dataset.tip;
+  tip.hidden = false;
+  const { width, height } = tip.getBoundingClientRect();
+  tip.style.left = `${Math.max(8, Math.min(x + 12, innerWidth - width - 8))}px`;
+  tip.style.top = `${y - height - 12 < 8 ? y + 16 : y - height - 12}px`;
+};
+const hide = () => { tip.hidden = true; };
+for (const mark of document.querySelectorAll("[data-tip]")) {
+  mark.addEventListener("pointermove", (event) => show(mark, event.clientX, event.clientY));
+  mark.addEventListener("pointerleave", hide);
+  mark.addEventListener("focus", () => {
+    const { left, top } = mark.getBoundingClientRect();
+    show(mark, left, top);
+  });
+  mark.addEventListener("blur", hide);
+}
+addEventListener("scroll", hide, { passive: true });
+</script>
+</body>
+</html>

@@ -12,41 +12,35 @@ Mutation testing breaks your code on purpose and checks that your tests notice. 
 
 mutfork puts all the changes in one build, switched off, and runs the tests once in a Virtax VM. When a test gets to a line where a change would matter, the test stands still there and the running VM is captured. The test goes on as it was. A fork of the VM wakes up on that exact spot with the change switched on. It still has the threads and the open database transactions the test had, because nothing was started again.
 
-The settlement example forks with three PostgreSQL transactions open. PostgreSQL won't copy a database while someone is using it, so a copy can't get you there. The forks print their threads, their database sessions and when their transactions began. In 9 of the 11 forks it's exactly what the original prints. In the other two the change itself made PostgreSQL abort a transaction.
+The settlement example forks with three PostgreSQL transactions open. PostgreSQL won't copy a database while someone is using it, so a copy can't get you there. The forks print their threads, their database sessions and when their transactions began. In 9 of the 11 forks it's exactly what the original prints. In the other two the change itself made PostgreSQL abort a transaction. That was the same in all 27 runs on the server.
 
 I also ran it on code that isn't mine. crates.io has a job queue that retries failed jobs, and its readme promises exponential backoff. mutfork changed one `*` to a `/`, so every failure halves the wait where it should double it, and all of the crate's tests still pass. The code itself is right, there's just no test that would tell you if it broke. 3 of the 11 changes got through like that.
 
 There's also a simpler engine that forks before the build, one fork and one build for each change. It's how I check the other one, because both have to come to the same verdicts.
 
-That simpler engine ran live on two real databases on 26 and 27 December, on Virtax 0.1.21 and one 8 vCPU server. That was the code from back then, which still ran the `vx` command. It uses the Rust SDK now.
+I ran all of it on one server in Frankfurt with 8 vCPUs, on Virtax 0.1.25. It was five runs of everything, 160 in total, with one, two, four and eight changes at a time. Every run came to the same verdicts and nothing was left on the cluster.
 
-| At `-j 4` | Redis ledger | PostgreSQL orders |
-| - | -: | -: |
-| What's in the database | 282,252 commands | 460,500 rows |
-| Mutants | 15 | 26 |
-| Boot, fill and build, once | 41.0 s | 63.3 s |
-| Fork latency, p50 | 161.6 ms | 133.2 ms |
-| Fork latency, p95 | 256.3 ms | 223.8 ms |
-| All mutants, one at a time | 40.7 s | 138.2 s |
-| All mutants, four at a time | 18.8 s | 60.2 s |
-| Speedup over one at a time | 2.17× | 2.29× |
-| Mutation score | 78.6% | 88.5% |
-| Times a fork saw another fork's data | 0 | 0 |
-| Things left on the cluster | 0 | 0 |
+I also compared it with not forking at all, so just copying the PostgreSQL database for every change. These are the medians with four changes at a time. Getting ready isn't in there, that's up to about a minute once per run:
 
-The PostgreSQL tests are the rough ones. Eight buyers race for the last three items, 25,858 old orders get deleted, and nothing cleans up after itself. One test checks that every row is still how it was filled and that it's still the same server, and it passed in every fork.
+| All changes, wall clock | Settlement, 12 | PostgreSQL orders, 26 | Redis ledger, 15 |
+| - | -: | -: | -: |
+| Copying the database, no forks | 2.4 s | 22.1 s | can't |
+| Forking in the middle of a test | 4.7 s | 34.8 s | 7.2 s |
+| Forking before the build | 15.2 s | 61.1 s | 19.1 s |
 
-Redis at `-j 8` was slower than at `-j 4`, 22.8 s, because eight Rust builds don't fit on 8 vCPUs. PostgreSQL wasn't run at `-j 8`. Every setting ran once.
+So if your tests are quick and only use one PostgreSQL database, copying it is faster than forking. That changes when the tests take a while to get to the code you care about. I put a 30 s sleep in front of the settlement tests to see what happens:
 
-I compared both engines with plain database copies too, on the settlement example with 12 mutants. It's five runs of each, four mutants at a time. The times are for the mutants only. Getting ready took about a minute before that, 77 s for the copies and 55 s for the other two. It ran in nested VMs on a shared desktop, so only compare these times with each other. The slow start isn't a real one, it's a 30 s sleep put in front of the tests:
+| With a 30 s sleep in front | Settlement, 12 |
+| - | -: |
+| Forking in the middle of a test | 34.8 s |
+| Copying the database, no forks | 92.0 s |
+| Forking before the build | 104.2 s |
 
-| Median of five runs | Tests as they are | With a 30 s sleep in front |
-| - | -: | -: |
-| Copying the database, no forks | 2.8 s | 92.9 s |
-| Forking in the middle of a test | 18.2 s | 48.0 s |
-| Forking before the build | 54.9 s | 140.7 s |
+Forking in the middle of a test waits those 30 s once. The others wait them again for every change. The last row is from four runs, because Docker Hub didn't give out the image for the fifth one.
 
-If your tests are quick and only use one PostgreSQL database, copying it is a lot faster than forking. Forking in the middle of a test wins when the tests take a while to get going, because they only do that once. It also works where a database copy can't, like with an open transaction or with Redis.
+A fork takes about 0.4 s to run with four at a time, and the test stands still for about 0.1 s while the VM is captured.
+
+The PostgreSQL tests in the orders example are rough on purpose. Eight buyers race for the last three items, 25,858 old orders get deleted, and nothing cleans up after itself. One test checks that every row is still how it was filled and that it's still the same server. It never failed in a fork.
 
 **What it uses in Virtax:** The Rust SDK. It captures the running VM as a point, and every fork is a machine started from a point on its own copy of the disk. The mid-test engine adds a guest service of its own. Virtax tells it through the `after-start-from-point` hook that it's in a fork now, and that's when it switches the mutant on. Tags are how it finds and removes everything it made.
 
@@ -56,7 +50,7 @@ If your tests are quick and only use one PostgreSQL database, copying it is a lo
 
 **Live showcase:** https://mutfork.vercel.app/ (plays back the five real runs, with a switch between PostgreSQL and Redis)
 
-**Live HTML reports at `-j 4`:** https://mutfork.vercel.app/reports/pg-c4.html (PostgreSQL) and https://mutfork.vercel.app/reports/c4.html (Redis)
+**Live HTML reports at `-j 4`:** https://mutfork.vercel.app/reports/settlement-j4.html (settlement), https://mutfork.vercel.app/reports/orders-j4.html (PostgreSQL orders) and https://mutfork.vercel.app/reports/ledger-j4.html (Redis)
 
 **Video:** https://mutfork.vercel.app/#demo (the file itself is https://mutfork.vercel.app/mutfork-demo.mp4)
 

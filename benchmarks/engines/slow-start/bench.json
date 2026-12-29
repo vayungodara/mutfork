@@ -1,0 +1,187 @@
+{
+  "cells": [
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 4,
+      "copy_latency": {
+        "count": 60,
+        "max_ms": 185.5,
+        "mean_ms": 77.5,
+        "p50_ms": 71.2,
+        "p95_ms": 134.9
+      },
+      "engine": "pg-template",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 114.9,
+        "mean_ms": 87.2,
+        "p50_ms": 92.7,
+        "p95_ms": 112.4
+      },
+      "fork_latency": null,
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 30893.8,
+        "mean_ms": 30686.1,
+        "p50_ms": 30711.2,
+        "p95_ms": 30804.3
+      },
+      "prepare": {
+        "max_ms": 58534.4,
+        "median_ms": 55868.6,
+        "min_ms": 53955.5
+      },
+      "runs": 5,
+      "speedup_over_legacy": null,
+      "speedup_over_pg_template": 1.0,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 8,
+        "memory": "8G"
+      },
+      "wall": {
+        "max_ms": 92307.3,
+        "median_ms": 92034.0,
+        "min_ms": 91769.3
+      },
+      "walls_ms": [
+        92307.3,
+        92246.1,
+        91962.5,
+        92034.0,
+        91769.3
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 4,
+      "copy_latency": null,
+      "engine": "legacy",
+      "failed_runs": 1,
+      "first_query_latency": {
+        "count": 40,
+        "max_ms": 918.9,
+        "mean_ms": 691.3,
+        "p50_ms": 705.4,
+        "p95_ms": 888.4
+      },
+      "fork_latency": {
+        "count": 48,
+        "max_ms": 434.6,
+        "mean_ms": 233.3,
+        "p50_ms": 211.9,
+        "p95_ms": 396.6
+      },
+      "mutant_time": {
+        "count": 48,
+        "max_ms": 35524.6,
+        "mean_ms": 34458.5,
+        "p50_ms": 34528.9,
+        "p95_ms": 35272.4
+      },
+      "prepare": {
+        "max_ms": 53017.0,
+        "median_ms": 51743.6,
+        "min_ms": 50596.9
+      },
+      "runs": 4,
+      "speedup_over_legacy": null,
+      "speedup_over_pg_template": null,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "2G"
+      },
+      "wall": {
+        "max_ms": 105107.8,
+        "median_ms": 104217.8,
+        "min_ms": 103702.4
+      },
+      "walls_ms": [
+        104078.7,
+        105107.8,
+        104356.9,
+        103702.4
+      ]
+    },
+    {
+      "activation_latency": {
+        "count": 55,
+        "max_ms": 662.7,
+        "mean_ms": 499.6,
+        "p50_ms": 504.1,
+        "p95_ms": 633.5
+      },
+      "capture_latency": {
+        "count": 55,
+        "max_ms": 253.7,
+        "mean_ms": 113.3,
+        "p50_ms": 101.9,
+        "p95_ms": 182.5
+      },
+      "concurrency": 4,
+      "copy_latency": null,
+      "engine": "midtest",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 979.4,
+        "mean_ms": 781.9,
+        "p50_ms": 806.6,
+        "p95_ms": 953.9
+      },
+      "fork_latency": {
+        "count": 55,
+        "max_ms": 644.7,
+        "mean_ms": 473.5,
+        "p50_ms": 472.9,
+        "p95_ms": 592.1
+      },
+      "mutant_time": {
+        "count": 55,
+        "max_ms": 1723.6,
+        "mean_ms": 1415.8,
+        "p50_ms": 1418.1,
+        "p95_ms": 1668.8
+      },
+      "prepare": {
+        "max_ms": 359259.5,
+        "median_ms": 51165.2,
+        "min_ms": 50142.3
+      },
+      "runs": 5,
+      "speedup_over_legacy": null,
+      "speedup_over_pg_template": 2.64,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "2G"
+      },
+      "wall": {
+        "max_ms": 35193.3,
+        "median_ms": 34840.4,
+        "min_ms": 34698.4
+      },
+      "walls_ms": [
+        35193.3,
+        34840.4,
+        35054.3,
+        34748.2,
+        34698.4
+      ]
+    }
+  ],
+  "clean": false,
+  "different_verdicts": [],
+  "image": "docker.io/library/rust:1-slim",
+  "leaked": 0,
+  "mutants": 12,
+  "mutfork": "0.1.0",
+  "note": "One server in Frankfurt with 8 vCPUs and 32 GiB, itself a VM. Each run of the tests begins with 30 s of sleep.",
+  "project": "postgres-settlement",
+  "schema": 1,
+  "virtax": "14b855de77d891b0"
+}

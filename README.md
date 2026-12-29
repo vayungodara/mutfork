@@ -110,11 +110,9 @@ The ledger's tests move money, use up ids, hit rate limits and pay out a whole b
 
 The shop's tests are rougher. They let eight buyers race for the last three items, roll transactions back and delete 25,858 old orders. Its canary first takes a number from a PostgreSQL sequence, which never gives one twice, not even after a rollback. Then it compares a hash over all rows of each table, the next order number and the server's start time with what was recorded when the data went in.
 
-In each live Redis run the canary passed in the control fork and in the 13 mutants whose tests ran to the end. The other two give no answer: one does not compile, and one ran into the timeout.
+The two examples had 105 live runs on 29 December 2026, with 2,268 mutants in all. The canary failed for none of them.
 
-That timeout is `m12`. It turns `> 0` into `>= 0` in the loop that pays the batch, so the loop never ends. The 5 s limit stopped it, its VM was removed, and the other mutants went on.
-
-In both PostgreSQL runs all 26 mutants had their tests run to the end, and the canary passed in every one and in the control forks.
+One mutant of the ledger always runs into the timeout. `m12` turns `> 0` into `>= 0` in the loop that pays the batch, so the loop never ends. The 5 s limit stopped it, its VM was removed, and the other mutants went on.
 
 ## On the job queue of crates.io
 
@@ -133,73 +131,60 @@ The code there is right. What is missing is a test that would notice if it broke
 
 Not for a small suite on one PostgreSQL database: copying the database is faster. It is for tests that take long to reach the mutant, and for state that a copy of the database does not have.
 
-`mutfork bench` ran all 12 mutants of `examples/postgres-settlement` with each engine, five times at each setting, on 29 December 2026. These are medians of the wall clock for all mutants. The preparation before them, once in every run, is not in it:
+`mutfork bench` ran every example with each engine, five times at each setting, on 29 December 2026. It was one server in Frankfurt with 8 vCPUs and 32 GiB, itself a VM, with Virtax 0.1.25. These are medians of the wall clock for all mutants. The preparation before them, once in every run, is not in it:
 
-| Engine | `-j 1` | `-j 2` | `-j 4` | `-j 8` | `-j 4`, tests that start with 30 s of sleep |
-| - | -: | -: | -: | -: | -: |
-| `pg-template`, no forks | **7.7 s** | **2.7 s** | **2.8 s** | **1.8 s** | 92.9 s |
-| `midtest` | 26.9 s | 22.3 s | 18.2 s | 18.4 s | **48.0 s** |
-| `legacy` | 84.3 s | 58.6 s | 54.9 s | 52.5 s | 140.7 s |
+| Example | Engine | `-j 1` | `-j 2` | `-j 4` | `-j 8` |
+| - | - | -: | -: | -: | -: |
+| `postgres-settlement`, 12 mutants | `pg-template`, no forks | **5.7 s** | **3.3 s** | **2.4 s** | **1.9 s** |
+| | `midtest` | 10.9 s | 6.9 s | 4.7 s | 4.5 s |
+| | `legacy` | 28.6 s | 18.5 s | 15.2 s | 15.7 s |
+| `postgres-orders`, 26 mutants | `pg-template`, no forks | **44.5 s** | **27.2 s** | **22.1 s** | **26.5 s** |
+| | `midtest` | 84.4 s | 50.3 s | 34.8 s | 31.0 s |
+| | `legacy` | 131.9 s | 79.5 s | 61.1 s | 57.2 s |
+| `stateful-ledger` on Redis, 15 mutants | `midtest` | **14.3 s** | **8.1 s** | **7.2 s** | **6.6 s** |
+| | `legacy` | 38.5 s | 23.4 s | 19.1 s | 22.6 s |
 
-**These times are not from the host above.** The VMs were nested three deep on a shared desktop, on a machine with 6 processors and 9 GiB, with 512 MiB for each VM. Compare the engines with each other, and not these times with the first table. The benchmark has not run on a server yet.
+The same 12 mutants of `postgres-settlement` at `-j 4`, with 30 s of sleep before every run of the tests. The sleep stands in for a suite that takes long to get to the code that matters:
 
-- `midtest` took about a third of `legacy`'s time at every setting. It builds once and not once for each mutant.
-- `pg-template` was 3.5 to 10 times as fast as `midtest`. These tests take less than a second, and copying their database took 87 ms at `-j 4`.
-- The preparation at `-j 4` took 77.3 s for `pg-template`, 55.0 s for `midtest` and 55.2 s for `legacy`. `pg-template` builds the project once for each of its four workers, in one larger VM.
-- With the sleep, `midtest` was 1.9 times as fast as `pg-template`. It waits those 30 s once, and the others wait them for every mutant. By these two measurements both would take the same with a start of about 8 s, which was not tried.
-- A fork at `-j 4` ran after 1.4 s with `midtest` (p95 2.2 s, max 2.3 s) and after 149 ms with `legacy` (p95 258 ms, max 344 ms). The first answer from the database in it took 4.4 s and 4.0 s. At `-j 1` that was 1.8 s and 1.2 s, so most of it is probably the VMs waiting for those 6 processors. Capturing the VM took 239 ms (p95 751 ms, max 1.6 s).
+| Engine | Wall clock | Least to most |
+| - | -: | -: |
+| `midtest` | **34.8 s** | 34.7 to 35.2 s |
+| `pg-template`, no forks | 92.0 s | 91.8 to 92.3 s |
+| `legacy`, 4 runs | 104.2 s | 103.7 to 105.1 s |
 
-Every run that ended had the same verdicts, 11 killed and 1 survived, and no run left anything on the cluster. Two of the 60 runs without the sleep did not end: `pg-template` at `-j 8` found no memory for its 4 GiB VM. That setting ran five times more afterwards, by itself, and 1.8 s is from those. The three that had ended took 2.7 s.
+- With the sleep, `midtest` was 2.64 times as fast as `pg-template`. It waits those 30 s once, and the others wait them for every mutant. By these two measurements both would take the same with a start of about 1 s, which was not tried.
+- Without it, `pg-template` was 1.2 to 2.4 times as fast as `midtest`. It has nothing to copy for the Redis example.
+- `midtest` was 1.6 to 3.5 times as fast as `legacy`. It builds once and not once for each mutant.
+- A fork at `-j 4` ran after 380 to 463 ms with `midtest` and after 167 to 234 ms with `legacy` (p50 of each example). With `midtest` the test went on as the mutant after 394 to 485 ms. Capturing the VM took 96 to 99 ms.
+- More forks at a time do not always help on 8 vCPUs. `legacy` was slower at `-j 8` than at `-j 4` for two of the examples, probably because eight forks run eight Rust builds.
+- The preparation at `-j 4` took 50.0 to 66.9 s with PostgreSQL and 36.1 to 36.8 s with Redis.
 
-All tables are in [`benchmarks/engines/`](benchmarks/engines).
+**The runs came to the same verdicts.** That is all 182 of them, 8 of which were a first round with one run each. The state-bleed canary failed for no mutant, and nothing was left on the cluster.
+
+**One run did not start.** The fourth `legacy` run with the sleep got no VM image, because Docker Hub answered `429 Too Many Requests` for 15 minutes. It had tried no mutant, and was not made again.
+
+**Two short runs came before,** with one run of each engine at `-j 4`. In the first, one mutant of a `legacy` run ended as an `error`: the worker on that server stood still for 13 s, and why is not known. The second had no errors, and it did not happen again.
+
+The tables with p95 and maximum are in [`benchmarks/engines/`](benchmarks/engines), and the JSON report of every run is in `runs.tar.xz` there. One run of each kind with `midtest`, the median one, is online:
+
+- Settlement: [`-j 1`](https://mutfork.vercel.app/reports/settlement-j1.html), [`-j 4`](https://mutfork.vercel.app/reports/settlement-j4.html), [`-j 8`](https://mutfork.vercel.app/reports/settlement-j8.html)
+- PostgreSQL orders: [`-j 1`](https://mutfork.vercel.app/reports/orders-j1.html), [`-j 4`](https://mutfork.vercel.app/reports/orders-j4.html), [`-j 8`](https://mutfork.vercel.app/reports/orders-j8.html)
+- Redis ledger: [`-j 1`](https://mutfork.vercel.app/reports/ledger-j1.html), [`-j 4`](https://mutfork.vercel.app/reports/ledger-j4.html), [`-j 8`](https://mutfork.vercel.app/reports/ledger-j8.html)
 
 ### The first live runs
 
-These are runs of the default engine, on a server in Frankfurt. **They were made on 26 and 27 December 2026 with the code of then**, which drove Virtax 0.1.21 through its `vx` command. mutfork has used the Rust SDK since 29 December. For the engines side by side, see [Is a fork worth it?](#is-a-fork-worth-it)
+`legacy` first ran on 26 and 27 December 2026, once at each setting, with the code of then and Virtax 0.1.21. The benchmark above came to about the same times with the code of now:
 
-Two targets, each with a real database that the tests change:
-
-- **Redis**, `examples/stateful-ledger`: a payments ledger, filled by 282,252 commands. 15 mutants, measured on 26 December 2026.
-- **PostgreSQL**, `examples/postgres-orders`: a web shop's orders, 460,500 rows. 26 mutants, measured on 27 December 2026.
-
-Virtax 0.1.21 ran on one host with 8 vCPUs and 32 GiB. Each VM had 2 vCPUs and 2 GiB.
-
-| | Redis `-j 1` | Redis `-j 4` | Redis `-j 8` | PostgreSQL `-j 1` | PostgreSQL `-j 4` |
+| Wall clock of all mutants | Redis `-j 1` | Redis `-j 4` | Redis `-j 8` | PostgreSQL `-j 1` | PostgreSQL `-j 4` |
 | - | -: | -: | -: | -: | -: |
-| Fork latency, p50 | 125.0 ms | 161.6 ms | 339.7 ms | 138.4 ms | 133.2 ms |
-| Fork latency, p95 | 149.3 ms | 256.3 ms | 467.6 ms | 157.8 ms | 223.8 ms |
-| Fork latency, max | 155.3 ms | 298.6 ms | 533.3 ms | 162.4 ms | 276.7 ms |
-| Mutant phase, wall clock | 40.7 s | **18.8 s** | 22.8 s | 138.2 s | **60.2 s** |
-| **Measured speedup over `-j 1`** | 1.00× | **2.17×** | **1.79×** | 1.00× | **2.29×** |
-| Build of one mutant, median of those that compiled | 1.9 s | 3.7 s | 7.0 s | 2.0 s | 4.2 s |
-| Installing and filling the database, once | 6.5 s | 6.3 s | 6.8 s | 31.4 s | 29.9 s |
-| Preparing the source VM in all, once | 42.1 s | 41.0 s | 42.0 s | 66.3 s | 63.3 s |
-| Capturing the running VM, once | 1.6 s | 572 ms | 1.7 s | 3.2 s | 891 ms |
-| Whole command, start to end | 87.1 s | 63.1 s | 69.1 s | not timed | not timed |
-| Mutation score | 78.6% | 78.6% | 78.6% | 88.5% | 88.5% |
-| Killed / timeout / survived / unviable / error | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 | 10 / 1 / 3 / 1 / 0 | 23 / 0 / 3 / 0 / 0 | 23 / 0 / 3 / 0 / 0 |
-| Mutants the state-bleed canary failed for | 0 | 0 | 0 | 0 | 0 |
-| VMs, points, disks and networks left | 0 | 0 | 0 | 0 | 0 |
+| First runs | 40.7 s | 18.8 s | 22.8 s | 138.2 s | 60.2 s |
+| Median of five, 29 December | 38.5 s | 19.1 s | 22.6 s | 131.9 s | 61.1 s |
 
-**`-j 8` is slower than `-j 4` for Redis.** Eight forks run eight `rustc` builds and eight Redis servers in VMs that ask for 16 vCPUs, next to Virtax itself, on a host that has 8. The median build goes from 3.7 s to 7.0 s, and that costs more than the extra forks gain. Of the three settings measured, `-j 4` is the sweet spot for this host. PostgreSQL was not run at `-j 8`.
+Their JSON, HTML reports and full output are in [`benchmarks/`](benchmarks). Three things in them need explaining:
 
-**The speedup is wall clock against wall clock.** It is the `-j 1` wall clock divided by that of the other run on the same database, without the one-time preparation. The HTML reports show the same number. The `speedup` in the five JSON files is an older, different one, and is no speedup over `-j 1`: it adds up the mutants' own times, which flatters a crowded host because a slow build counts as work done. mutfork now calls that `in_flight`, and gives a `speedup` only with `--baseline`.
-
-**Not every fork is below 200 ms.** At `-j 4` the median fork ran after 161.6 ms (Redis) and 133.2 ms (PostgreSQL). The p95 is 256.3 ms and 223.8 ms, and the slowest forks took 298.6 ms and 276.7 ms.
-
-**The Redis runs are older than one fix.** mutfork did not mutate the `if` of a match arm then. With the fix, the ledger still has the same 15 mutants.
-
-**What these numbers don't show.** Each setting ran once, so there is no spread between runs. Only 15 or 26 forks stand behind each p95. The host's CPU was not profiled: the reason for `-j 8` comes from the step times in the JSON.
-
-The raw files are in [`benchmarks/`](benchmarks): the JSON and HTML report of each run, and the full output in `live-run-2.log` (Redis at `-j 1` and `-j 4`), `live-run-3.log` (Redis at `-j 8`) and `live-run-pg.log` (PostgreSQL). The HTML reports are also online:
-
-- Redis: [`-j 1`](https://mutfork.vercel.app/reports/c1.html), [`-j 4`](https://mutfork.vercel.app/reports/c4.html) and [`-j 8`](https://mutfork.vercel.app/reports/c8.html)
-- PostgreSQL: [`-j 1`](https://mutfork.vercel.app/reports/pg-c1.html) and [`-j 4`](https://mutfork.vercel.app/reports/pg-c4.html)
-
-Two things in the logs need explaining:
-
-- The canary count in `live-run-2.log` ended in a `jq` error, from a quoting mistake in the shell. The zeros above are counted from the JSON files, with the command under [Reproduce the numbers](#reproduce-the-numbers).
-- The lists of what is left on the cluster, in `live-run-2.log` and `live-run-pg.log`, show `smoke-*` resources. They belong to a manual test of Virtax from before the runs. Nothing named `mutfork-*` is there. After Redis at `-j 8` no such list was taken, so that 0 is mutfork's own check of the cluster.
+- The `speedup` in these five JSON files is no speedup over `-j 1`. It adds up the mutants' own times, which flatters a crowded host. mutfork now calls that `in_flight`, and gives a `speedup` only with `--baseline`.
+- A canary count in `live-run-2.log` ended in a `jq` error, from a quoting mistake in the shell. By the JSON files the canary failed for no mutant.
+- The lists of what is left on the cluster, in `live-run-2.log` and `live-run-pg.log`, show `smoke-*` resources. They belong to a manual test of Virtax from before the runs.
 
 ## What is new
 
@@ -277,30 +262,7 @@ EXAMPLES=postgres-settlement scripts/bench_compare.sh reports/slow-start --at 4 
   --api-key-file ~/.config/virtax/api-key --test 'sleep 30 && cargo test --offline' --timeout 120
 ```
 
-The table under [The first live runs](#the-first-live-runs):
-
-```bash
-key=~/.config/virtax/api-key
-for n in 1 4 8; do
-  [ $n = 1 ] || over="--baseline reports/c1.json"
-  mutfork run examples/stateful-ledger -j $n --api-key-file $key ${over:-} \
-    --json reports/c$n.json --html reports/c$n.html
-done
-unset over
-for n in 1 4; do
-  [ $n = 1 ] || over="--baseline reports/pg-c1.json"
-  mutfork run examples/postgres-orders -j $n --api-key-file $key ${over:-} \
-    --json reports/pg-c$n.json --html reports/pg-c$n.html
-done
-```
-
-These commands print the speedups and the canary's failures. Put `benchmarks` in place of `reports` to check the table there:
-
-```bash
-jq -s '.[0].timing.wall_ms as $one | .[] | $one / .timing.wall_ms' reports/c1.json reports/c4.json reports/c8.json
-jq -s '.[0].timing.wall_ms as $one | .[] | $one / .timing.wall_ms' reports/pg-c1.json reports/pg-c4.json
-jq '[.mutants[] | select(.killed_by | index("state_bleed_canary"))] | length' reports/c1.json reports/c4.json reports/c8.json reports/pg-c1.json reports/pg-c4.json
-```
+Each run fetches the VM image, and Docker Hub limits how often it gives one out without an account. `--image public.ecr.aws/docker/library/rust:1-slim` takes the same image from Amazon's mirror.
 
 ## Reading a result
 

@@ -1,6 +1,6 @@
 # postgres-settlement: engines compared
 
-12 mutants on Virtax build 14b855de77d891b0. VMs nested three deep on a shared desktop: compare the engines with each other, not these times with another host's. Each run of the tests begins with 30 s of sleep.
+12 mutants on Virtax build 14b855de77d891b0. One server in Frankfurt with 8 vCPUs and 32 GiB, itself a VM. Each run of the tests begins with 30 s of sleep.
 
 ## Wall clock
 
@@ -11,9 +11,9 @@ verdicts are not those of the reference below.
 
 | Engine | -j | Runs | Wall clock | Least to most | Over `pg-template` | Over `legacy` |
 |---|--:|--:|--:|--:|--:|--:|
-| `pg-template` | 4 | 5 | 92.9 s | 92.3 s to 93.3 s | 1.00x | 1.51x |
-| `legacy` | 4 | 5 | 140.7 s | 137.0 s to 142.9 s | 0.66x | 1.00x |
-| `midtest` | 4 | 5 | 48.0 s | 47.1 s to 48.8 s | 1.93x | 2.93x |
+| `pg-template` | 4 | 5 | 92.0 s | 91.8 s to 92.3 s | 1.00x | – |
+| `legacy` | 4 | 4 of 5 | 104.2 s | 103.7 s to 105.1 s | – | – |
+| `midtest` | 4 | 5 | 34.8 s | 34.7 s to 35.2 s | 2.64x | – |
 
 ## Latency
 
@@ -27,9 +27,9 @@ tests stand still that long, and before it as long as no fork is free.
 
 | Engine | -j | Fork or copy | Mutant on | First query | Capture | One mutant, all steps |
 |---|--:|--:|--:|--:|--:|--:|
-| `pg-template` | 4 | 90 ms / 252 ms / 330 ms | – | 95 ms / 133 ms / 139 ms | – | 30.7 s / 32.0 s / 32.0 s |
-| `legacy` | 4 | 161 ms / 292 ms / 369 ms | – | 3.4 s / 4.9 s / 5.1 s | – | 46.3 s / 48.4 s / 49.1 s |
-| `midtest` | 4 | 1.5 s / 2.1 s / 2.3 s | 1.6 s / 2.2 s / 2.5 s | 4.1 s / 4.6 s / 5.1 s | 276 ms / 709 ms / 1.1 s | 5.0 s / 6.2 s / 6.9 s |
+| `pg-template` | 4 | 71 ms / 134 ms / 185 ms | – | 92 ms / 112 ms / 114 ms | – | 30.7 s / 30.8 s / 30.9 s |
+| `legacy` | 4 | 211 ms / 396 ms / 434 ms | – | 705 ms / 888 ms / 918 ms | – | 34.5 s / 35.3 s / 35.5 s |
+| `midtest` | 4 | 472 ms / 592 ms / 644 ms | 504 ms / 633 ms / 662 ms | 806 ms / 953 ms / 979 ms | 101 ms / 182 ms / 253 ms | 1.4 s / 1.7 s / 1.7 s |
 
 ## Preparation
 
@@ -39,12 +39,16 @@ The other two have a VM of this size for each mutant.
 
 | Engine | -j | VM | Median | Least to most |
 |---|--:|--:|--:|--:|
-| `pg-template` | 4 | 6 processors, 2048M | 73.2 s | 71.7 s to 78.3 s |
-| `legacy` | 4 | 2 processors, 512M | 53.8 s | 50.8 s to 56.4 s |
-| `midtest` | 4 | 2 processors, 512M | 54.2 s | 50.0 s to 55.4 s |
+| `pg-template` | 4 | 8 processors, 8G | 55.9 s | 54.0 s to 58.5 s |
+| `legacy` | 4 | 2 processors, 2G | 51.7 s | 50.6 s to 53.0 s |
+| `midtest` | 4 | 2 processors, 2G | 51.2 s | 50.1 s to 359.3 s |
 
 ## Verdicts
 
-Every run came to the same for each mutant: 11 killed, 1 survived.
+Every run that ended came to the same for each mutant: 11 killed, 1 survived.
 
 Left on the cluster by all runs: 0.
+
+Runs that failed:
+
+- legacy -j 4, run 4: make disk mutfork-f6f539897110346bt11-boot from docker.io/library/rust:1-slim: no answer within 900 s
