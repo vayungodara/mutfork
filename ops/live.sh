@@ -42,6 +42,12 @@ host=$(value ssh "$cluster")
 at=$(value at "$cluster")
 release=$(value version "$root/ops/cluster.toml")
 [ -n "$host" ] && [ -n "$at" ] || fail "$cluster has no \`ssh\` or no \`at\` line"
+now=$(value version "$cluster")
+# `latest`, which no version at all means too, could bring one that mutfork was not tried on.
+case $now in
+[0-9]*) ;;
+*) fail "$cluster has to give the release that the cluster runs as a number, such as version = \"$release\"" ;;
+esac
 [ ! -e "$results" ] || fail "$results exists already: name another place for the results"
 # Without its state, virtax-install would take a cluster that runs for a new one.
 [ -n "${FRESH:-}" ] || [ -d "$home/.virtax-state" ] ||
@@ -151,7 +157,6 @@ grep -q '^image = ' "$work/service.toml" || fail "the host did not say which ima
 
 say "Bring the cluster to Virtax $release with the guest service"
 [ -e "$cluster.before-mutfork" ] || cp -p "$cluster" "$cluster.before-mutfork"
-now=$(value version "$cluster")
 newest=$(printf '%s\n' "$now" "$release" | sort -V | tail -n 1)
 awk -v newest="$newest" '
     function flush() {
