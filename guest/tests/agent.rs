@@ -16,7 +16,7 @@ use mutfork_guest::proto::agent::{
 };
 use mutfork_guest::proto::init::guest_client::GuestClient;
 use mutfork_guest::proto::init::{ConfigureRequest, Hook, HookRequest, Why};
-use mutfork_guest::{Agent, UNANSWERED_SAID, serve};
+use mutfork_guest::{Agent, serve};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
@@ -92,6 +92,7 @@ impl Machine {
             uid: owner.uid(),
             gid: owner.gid(),
             hold,
+            cry: "no answer here".to_owned(),
         };
         self.mutfork.start(request).await.map(drop)
     }
@@ -296,11 +297,22 @@ async fn a_test_that_could_not_ask_makes_the_end_worth_nothing() {
     assert_eq!(machine.exited().await.code, 0);
     assert!(!machine.asked(0).await.broken, "these tests could");
 
-    // One that could not leave the mark either.
-    let said = format!("echo '{UNANSWERED_SAID}: why' >&2; true");
-    machine.start(&said, false).await.expect("it starts");
+    // Those that could not leave the mark either: in two parts, and long before the end.
+    for said in [
+        "printf 'x no answ' >&2; sleep .2; echo 'er here: why' >&2",
+        "echo 'no answer here' >&2; head -c 5000000 /dev/zero >&2",
+        "echo 'no answer here'",
+    ] {
+        machine.start(said, false).await.expect("it starts");
+        assert_eq!(machine.exited().await.code, 0);
+        assert!(machine.asked(0).await.broken, "{said}");
+    }
+    machine
+        .start("echo no answer", false)
+        .await
+        .expect("it starts");
     assert_eq!(machine.exited().await.code, 0);
-    assert!(machine.asked(0).await.broken);
+    assert!(!machine.asked(0).await.broken, "that is something else");
 }
 
 /// It once took its own program for the socket's path, and replaced it.

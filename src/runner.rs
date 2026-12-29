@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::midtest;
 use crate::mutate::Mutant;
-use crate::project;
+use crate::project::{self, Project};
 use crate::report::{How, Outcome, Prepared, Report, Tested, Timing, human};
 use crate::template::{self, Database};
 use crate::virtax::{Boot, Exec, Exit, Fork, Kind, Resource, Virtax};
@@ -35,7 +35,7 @@ const SWEEPS: u32 = 5;
 const SWEEP_PAUSE: Duration = Duration::from_millis(500);
 /// How long the end of a run waits for things that were asked for without an
 /// answer, to remove them when they appear after all.
-pub(crate) const LATE_LIMIT: Duration = Duration::from_secs(30);
+const LATE_LIMIT: Duration = Duration::from_secs(30);
 
 /// How the mutants are tried. Every engine gives every mutant the same verdict.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, ValueEnum)]
@@ -95,13 +95,6 @@ pub struct Config {
     pub probes: usize,
 }
 
-/// Everything of a project that is sent to a machine: its files, as an archive.
-pub(crate) fn packed(root: &Path) -> Result<(Vec<String>, Vec<u8>)> {
-    let files = project::files(root)?;
-    let archive = project::archive(root, &files)?;
-    Ok((files, archive))
-}
-
 /// Tests every mutant of the project, and removes all it made on the cluster.
 ///
 /// # Errors
@@ -110,20 +103,28 @@ pub(crate) fn packed(root: &Path) -> Result<(Vec<String>, Vec<u8>)> {
 /// the tests do not pass without a mutation. A failure in one fork is that
 /// mutant's [`Outcome::Error`] instead.
 pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
-    let (files, archive) = packed(root)?;
-    let mutants = project::mutants(root, &files)?;
-    if mutants.is_empty() {
+    run_read(vx, &read(root)?, config)
+}
+
+/// Reads a project that has mutants.
+pub(crate) fn read(root: &Path) -> Result<Project> {
+    let project = Project::read(root)?;
+    if project.mutants.is_empty() {
         bail!("found nothing to mutate in {}", root.display());
     }
-    let name = root.canonicalize()?;
-    let name = name.file_name().unwrap_or_default().to_string_lossy();
-    eprintln!("run {}: {} mutants", config.run, mutants.len());
+    Ok(project)
+}
 
+pub(crate) fn run_read(vx: &dyn Virtax, project: &Project, config: &Config) -> Result<Report> {
+    let Project {
+        mutants, archive, ..
+    } = project;
+    eprintln!("run {}: {} mutants", config.run, mutants.len());
     let made = Made::by(vx, &config.run)?;
     let measured = match config.engine {
-        Engine::Legacy => measure(vx, config, &archive, &mutants),
-        Engine::MidTest => midtest::measure(vx, config, root, &files, &archive, &mutants),
-        Engine::PgTemplate => template::measure(vx, config, &archive, &mutants),
+        Engine::Legacy => measure(vx, config, archive, mutants),
+        Engine::MidTest => midtest::measure(vx, config, project),
+        Engine::PgTemplate => template::measure(vx, config, archive, mutants),
     };
     // Whatever failed may have made something all the same, and be late with it.
     let calm = measured.as_ref().is_ok_and(|report| report.errors() == 0);
@@ -141,14 +142,14 @@ pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
         );
     }
     let mut report = measured?;
-    report.project = name.into_owned();
+    report.project = project.name.clone();
     report.leaked = leaked;
     Ok(report)
 }
 
 /// All that a run made on the cluster. It is removed when this goes, however
 /// that comes about: a failure, an interrupt or a panic.
-struct Made<'a> {
+pub(crate) struct Made<'a> {
     vx: &'a dyn Virtax,
     run: &'a str,
     removed: bool,
@@ -166,7 +167,7 @@ pub(crate) enum Looks {
 impl<'a> Made<'a> {
     /// Begins with nothing: what has this run's name already is another's, and would
     /// be removed with it.
-    fn by(vx: &'a dyn Virtax, run: &'a str) -> Result<Self> {
+    pub fn by(vx: &'a dyn Virtax, run: &'a str) -> Result<Self> {
         for kind in Kind::TEARDOWN {
             if let Some(one) = vx.list(kind)?.iter().find(|one| is_of(run, &one.name)) {
                 bail!("there is a run {run} already: the cluster has {}", one.name);
@@ -177,7 +178,7 @@ impl<'a> Made<'a> {
     }
 
     /// Removes it, and gives how many things are left, if the cluster says.
-    fn remove(mut self, looks: Looks) -> Option<usize> {
+    pub fn remove(mut self, looks: Looks) -> Option<usize> {
         self.removed = true;
         sweep(self.vx, self.run, looks, LATE_LIMIT)
     }
@@ -226,7 +227,7 @@ fn measure(vx: &dyn Virtax, config: &Config, archive: &[u8], mutants: &[Mutant])
 /// Removes all a run made, again until nothing is left, and gives how many
 /// things still are: `None` when the cluster does not say, or when one that it
 /// never answered about has not appeared by `late` and may do so yet.
-pub(crate) fn sweep(vx: &dyn Virtax, run: &str, looks: Looks, late: Duration) -> Option<usize> {
+fn sweep(vx: &dyn Virtax, run: &str, looks: Looks, late: Duration) -> Option<usize> {
     let started = Instant::now();
     let wanted = if looks == Looks::Twice { 2 } else { 1 };
     let (mut empty, mut failed) = (0, 0);
@@ -357,6 +358,7 @@ impl<'a> Source<'a> {
             memory: &config.memory,
             service,
         })?;
+        vx.unpack(&machine, &project::tools()?, "/")?;
         vx.unpack(&machine, archive, WORKDIR)?;
         let mut source = Self {
             vx,
@@ -501,6 +503,10 @@ impl Drop for Lease<'_> {
     }
 }
 
+/// How much stack a worker has, some of which read source files: the main thread's 8 MiB
+/// on Linux, and more for what is nested deeper than there.
+const STACK: usize = 32 << 20;
+
 /// Does something `count` times, as often at once as there are workers, and gives
 /// what came of it in order, or the first failure.
 pub(crate) fn in_parallel<T: Send>(
@@ -512,7 +518,8 @@ pub(crate) fn in_parallel<T: Send>(
     let done = Mutex::new(Vec::new());
     thread::scope(|scope| {
         for _ in 0..workers.min(count) {
-            scope.spawn(|| {
+            let worker = thread::Builder::new().stack_size(STACK);
+            let worker = worker.spawn_scoped(scope, || {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     if index >= count {
@@ -522,6 +529,7 @@ pub(crate) fn in_parallel<T: Send>(
                     done.lock().expect("lock poisoned").push((index, one));
                 }
             });
+            worker.expect("the system has room for a thread");
         }
     });
     let mut done = done.into_inner().expect("lock poisoned");

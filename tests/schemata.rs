@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use mutfork::project;
+use mutfork::project::Project;
 use mutfork::schemata::Schemata;
 
 /// A program made of these files, or what the compiler said.
@@ -23,7 +23,7 @@ fn compiled(dir: &Path, files: &[(String, String)]) -> Result<PathBuf, String> {
         fs::write(path, text).expect("it is written");
     }
     let ran = Command::new("rustc")
-        .args(["--edition", "2024", "-Awarnings", "-o", "program"])
+        .args(["--edition", "2024", "--cap-lints=allow", "-o", "program"])
         .arg("src/main.rs")
         .current_dir(dir)
         .output()
@@ -88,17 +88,16 @@ fn crates_without_std_and_linked_files_are_left_as_they_are() {
     fs::create_dir_all(project.join("linked/src")).expect("it is made");
     symlink(root.join("elsewhere.rs"), project.join("linked/src/lib.rs")).expect("it is linked");
 
-    let files = project::files(&project).expect("they are listed");
-    assert!(files.iter().any(|file| file == "linked/src/lib.rs"));
-    let mutants = project::mutants(&project, &files).expect("they are found");
-    let schemata = Schemata::new(&project, &files, &mutants).expect("it is rewritten");
+    let project = Project::read(&project).expect("it is read");
+    let schemata = Schemata::new(&project).expect("it is rewritten");
+    let mutants = project.mutants;
     let switched: Vec<&str> = schemata
         .embedded()
         .into_iter()
         .map(|number| &*mutants[number - 1].file)
         .collect();
     assert_eq!((mutants.len(), &*switched), (3, &["whole/src/lib.rs"][..]));
-    let changed = schemata.files();
+    let changed = schemata.files("no answer");
     let of = |name: &str| changed.iter().find(|(file, _)| file == name);
     assert_eq!(of("linked/src/lib.rs"), None);
     let tiny = of("tiny/src/lib.rs").map(|(_, text)| &**text);
@@ -118,13 +117,13 @@ fn a_mutant_switched_on_is_the_same_as_the_changed_source() {
     )
     .expect("it is written");
 
-    let files = project::files(&project).expect("they are listed");
-    let mutants = project::mutants(&project, &files).expect("they are found");
-    let mut schemata = Schemata::new(&project, &files, &mutants).expect("it is rewritten");
+    let project = Project::read(&project).expect("it is read");
+    let mut schemata = Schemata::new(&project).expect("it is rewritten");
+    let mutants = project.mutants;
     let possible = schemata.embedded();
     // Until what does not compile is out of it, as in the VM.
     let program = loop {
-        match compiled(&root.join("all"), &schemata.files()) {
+        match compiled(&root.join("all"), &schemata.files("no answer")) {
             Ok(program) => break program,
             Err(said) => {
                 let blamed = schemata.blamed(&said);

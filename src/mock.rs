@@ -387,7 +387,7 @@ impl Virtax for MockVirtax {
             let mut files = Files::new();
             for entry in tar::Archive::new(archive).entries()? {
                 let mut entry = entry?;
-                let path = format!("{dir}/{}", entry.path()?.display());
+                let path = format!("{}/{}", dir.trim_end_matches('/'), entry.path()?.display());
                 let mut bytes = Vec::new();
                 entry.read_to_end(&mut bytes)?;
                 files.insert(path, bytes);

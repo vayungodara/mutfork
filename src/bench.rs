@@ -9,7 +9,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 use crate::report::{Latency, Outcome, Report, Timing, counted, human, latency_json, millis};
-use crate::runner::{self, Config, Engine, LATE_LIMIT, Looks};
+use crate::runner::{self, Config, Engine, Made};
 use crate::virtax::Virtax;
 
 /// What to compare.
@@ -51,27 +51,10 @@ pub fn run(
     plan: &Plan,
     mut each: impl FnMut(&Trial) -> Result<()>,
 ) -> Result<Vec<Trial>> {
-    let packed = runner::packed(root)?;
-    let trials = run_all(vx, root, config, plan, |mut trial| {
-        // Runs of two projects cannot be compared.
-        if runner::packed(root)? != packed {
-            trial.report = Err("the project was changed while the benchmark ran".to_owned());
-        }
-        each(&trial)?;
-        Ok(trial)
-    });
-    // What a run was not told of may have appeared since it ended.
-    runner::sweep(vx, &config.run, Looks::Once, LATE_LIMIT);
-    trials
-}
-
-fn run_all(
-    vx: &dyn Virtax,
-    root: &Path,
-    config: &Config,
-    plan: &Plan,
-    mut each: impl FnMut(Trial) -> Result<Trial>,
-) -> Result<Vec<Trial>> {
+    // Once for all runs, or they could be of different projects.
+    let project = runner::read(root)?;
+    // What a run was not told of may appear after its end, and goes at the end of all.
+    let _made = Made::by(vx, &config.run)?;
     let mut trials = Vec::new();
     let all = plan.trials * plan.concurrency.len() * plan.engines.len();
     for round in 0..plan.trials {
@@ -86,7 +69,7 @@ fn run_all(
                     concurrency,
                     ..config.clone()
                 };
-                let report = runner::run(vx, root, &config);
+                let report = runner::run_read(vx, &project, &config);
                 ensure!(!vx.interrupted(), "interrupted after {} runs", number - 1);
                 let left = match &report {
                     Ok(report) => report.leaked,
@@ -104,7 +87,8 @@ fn run_all(
                     report: report.map_err(|error| format!("{error:#}")),
                     left,
                 };
-                trials.push(each(trial)?);
+                each(&trial)?;
+                trials.push(trial);
             }
         }
     }

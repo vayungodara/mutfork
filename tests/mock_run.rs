@@ -364,8 +364,8 @@ fn one_vm_with_a_database_copy_for_each_mutant_agrees_with_forks() {
             if !command.starts_with("export SHOP=127.0.0.1:5432/shop_r1_") {
                 return cargo(&own, command);
             }
-            let test = "; timeout -s KILL 1 sh -c 'test'";
-            assert!(command.ends_with(test), "{command}");
+            let test = "; timeout -s KILL 1 sh -c '(test\n); ";
+            assert!(command.contains(test), "{command}");
             assert_eq!(databases.len(), 1, "the test has its copy");
             let ran = cargo(&own, "test")?;
             match ran.exit {

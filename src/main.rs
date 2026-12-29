@@ -9,10 +9,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use mutfork::bench::{self, Plan, Summary};
+use mutfork::project::Project;
 use mutfork::runner::Engine;
 use mutfork::sdk::SdkVirtax;
 use mutfork::settings::Settings;
-use mutfork::{html, project, runner};
+use mutfork::{html, runner};
 
 /// Mutation testing on live VM forks.
 #[derive(Parser)]
@@ -160,7 +161,7 @@ fn main() -> Result<ExitCode> {
         }
         Sub::Bench(bench) => return compare(*bench),
         Sub::Mutants { project: root } => {
-            let mutants = project::mutants(&root, &project::files(&root)?)?;
+            let mutants = Project::read(&root)?.mutants;
             for mutant in &mutants {
                 println!("{mutant}");
             }

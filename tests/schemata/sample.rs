@@ -140,8 +140,12 @@ fn unspaced(a: i64, b: &i64) -> (i64, bool) {
     (a**b, a as i64 <= *b)
 }
 
-fn last(row: [i32; LIMIT]) -> i32 {
-    row[LIMIT - 1]
+/// The compiler knows more here than it may use: with another operator each of these
+/// would be refused for what it does, and not for what it is.
+fn known(a: u8, b: u32) -> (i32, i32, u8, bool) {
+    let (n, one) = (2, 1i8);
+    let last = [1, 2, 3][n - 1] + 8 / (1 + 1);
+    (last, i32::from(!one + 127), a << (6 + 2 - 1), b > 0 && !(b == 3))
 }
 
 fn borrowed(values: &Mutex<Vec<i32>>, cell: &RefCell<i32>) -> bool {
@@ -244,7 +248,7 @@ fn main() {
     });
     shown("nested", || nested(&RefCell::new(4)));
     shown("unspaced", || (unspaced(3, &4), unspaced(4, &4)));
-    shown("last", || last([1, 2, 3]));
+    shown("known", || (known(1, 0), known(3, 3)));
     shown("borrowed", || {
         let (values, cell) = (Mutex::new(vec![1, 2, 3]), RefCell::new(8));
         let first = borrowed(&values, &cell);

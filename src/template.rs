@@ -187,8 +187,8 @@ fn directory(worker: usize) -> String {
     format!("/mutfork-worker-{worker}")
 }
 
-/// The verdict of a command that `timeout` had this many seconds for. Tests may also
-/// end with its code before.
+/// The verdict of a command that `timeout` had this many seconds for. The system may
+/// also kill it before, when it has no memory left.
 fn judged(exit: Exit, took: Duration, seconds: u64) -> Outcome {
     match exit {
         Exit::Code(0) => Outcome::Survived,
@@ -335,9 +335,14 @@ impl OneVm<'_> {
             } = &self.database;
             // Nothing else ends what the tests have started: this VM stays.
             let seconds = timeout.as_secs().max(1);
+            // The tests' own 137 becomes another failure: it is said of a timeout.
+            let test = format!(
+                "({}\n); code=$?; [ $code != {KILLED} ] || code=1; exit $code",
+                self.config.test
+            );
             let test = format!(
                 "export {variable}={host}:{port}/{copy}; timeout -s KILL {seconds} sh -c {}",
-                quoted(&self.config.test)
+                quoted(&test)
             );
             let tested = self.sh(&own, &test, timeout + TIMEOUT_GRACE)?;
             let took = testing.elapsed();

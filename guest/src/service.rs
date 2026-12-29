@@ -62,6 +62,7 @@ impl From<api::StartRequest> for Command {
             env: request.env.into_iter().collect(),
             user: Some((request.uid, request.gid)),
             hold: request.hold,
+            cry: request.cry,
         }
     }
 }

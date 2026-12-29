@@ -4,8 +4,9 @@
     reason = "some tests with this module use only a part of it"
 )]
 
-use std::fs;
+use std::fs::{self, Permissions};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,20 +34,25 @@ pub fn exec(dir: &Path, command: &str, database: (&str, &str), seconds: u32) -> 
     })
 }
 
-/// A directory with these files of the machine. The same files have the same
-/// one, so that a test finds what the build before it made.
+/// The project's directory among these files of the machine, which are all under one of
+/// their own as under the machine's root. The same files have the same one, so that a
+/// test finds what the build before it made.
 pub fn checkout(root: &Path, files: &Files) -> Result<PathBuf> {
     let mut hasher = DefaultHasher::new();
     files.hash(&mut hasher);
     let dir = root.join(format!("{:x}", hasher.finish()));
     if !dir.exists() {
         for (path, bytes) in files {
-            let path = dir.join(path.strip_prefix("/work/").context("outside of /work")?);
+            let is_program = path.starts_with("/.cargo/");
+            let path = dir.join(path.trim_start_matches('/'));
             fs::create_dir_all(path.parent().context("it has no directory")?)?;
-            fs::write(path, bytes)?;
+            fs::write(&path, bytes)?;
+            if is_program {
+                fs::set_permissions(path, Permissions::from_mode(0o755))?;
+            }
         }
     }
-    Ok(dir)
+    Ok(dir.join("work"))
 }
 
 pub fn scratch(name: &str) -> PathBuf {

@@ -11,7 +11,7 @@ use mutfork_guest::proto::agent::{
 use mutfork_guest::{PROTOCOL, SERVICE};
 use prost::Message;
 
-use crate::runner::tail;
+use crate::runner::{Config, tail};
 use crate::virtax::{Exec, Exit, GuestCall, Virtax};
 
 /// How long one call waits for something to happen. Longer waits are many calls,
@@ -48,6 +48,12 @@ pub(crate) struct Identity {
     uid: u32,
     gid: u32,
     env: Vec<(String, String)>,
+}
+
+/// What a test of this run writes when it cannot ask the agent. Its random id keeps the
+/// project's own output from being taken for it.
+pub(crate) fn cry(run: &str) -> String {
+    format!("mutfork {run}: the agent of this VM does not answer")
 }
 
 impl Identity {
@@ -94,16 +100,17 @@ impl Agent<'_> {
         A::decode(&*answer).with_context(|| format!("the agent's answer to {method} is no answer"))
     }
 
-    pub fn start(&self, command: &str, cwd: &str, who: &Identity, mode: Mode) -> Result<()> {
+    pub fn start(&self, config: &Config, cwd: &str, who: &Identity, mode: Mode) -> Result<()> {
         let env = who.env.iter();
         let env = env.map(|(name, value)| (name.clone(), value.clone().into_bytes()));
         let request = StartRequest {
-            command: command.to_owned(),
+            command: config.test.clone(),
             cwd: cwd.to_owned(),
             env: env.collect(),
             uid: who.uid,
             gid: who.gid,
             hold: mode == Mode::Hold,
+            cry: cry(&config.run),
         };
         self.call("Start", &request, CALL_LIMIT)
             .map(|StartAnswer {}| ())

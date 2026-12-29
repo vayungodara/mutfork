@@ -27,6 +27,8 @@ message StartRequest {
   // Whether the tests stop at each mutant they reach for the first time, until
   // Proceed. If not, they run unmutated and the agent only notes the mutants.
   bool hold = 6;
+  // What a test writes that could not ask the agent. Nothing else may write it.
+  string cry = 7;
 }
 
 message StartAnswer {}

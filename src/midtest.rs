@@ -11,7 +11,6 @@
 //! difference needs no fork: the trunk's own tests passed with it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread;
@@ -20,8 +19,9 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use mutfork_guest::SERVICE;
 
-use crate::agent::{Agent, Exited, Happened, Identity, Mode};
+use crate::agent::{Agent, Exited, Happened, Identity, Mode, cry};
 use crate::mutate::Mutant;
+use crate::project::Project;
 use crate::report::{How, Outcome, Prepared, Report, Tested, Timing, human};
 use crate::runner::{
     self, BUILD_LIMIT, Config, Judged, Lease, Source, Template, WORKDIR, caught, resource_name,
@@ -39,18 +39,12 @@ const AGENT_GRACE: Duration = Duration::from_secs(120);
 /// How many builds may fail over a mutant before all are tried one by one.
 const BUILDS: usize = 20;
 
-pub(crate) fn measure(
-    vx: &dyn Virtax,
-    config: &Config,
-    root: &Path,
-    files: &[String],
-    archive: &[u8],
-    mutants: &[Mutant],
-) -> Result<Report> {
+pub(crate) fn measure(vx: &dyn Virtax, config: &Config, project: &Project) -> Result<Report> {
+    let mutants = &project.mutants;
     let started = SystemTime::now();
     vx.require_service(SERVICE)?;
-    let mut schemata = Schemata::new(root, files, mutants)?;
-    let source = Source::boot(vx, config, archive, Some(SERVICE))?;
+    let mut schemata = Schemata::new(project)?;
+    let source = Source::boot(vx, config, &project.archive, Some(SERVICE))?;
     let agent = Agent {
         vx,
         machine: &source.machine,
@@ -124,7 +118,7 @@ pub(crate) fn measure(
 fn build(source: &Source, config: &Config, schemata: &mut Schemata) -> Result<()> {
     eprintln!("build, with all mutants: {}", config.build);
     for attempt in 1.. {
-        for (file, text) in schemata.files() {
+        for (file, text) in schemata.files(&cry(&config.run)) {
             let path = format!("{WORKDIR}/{file}");
             source
                 .vx
@@ -232,7 +226,7 @@ impl Engine<'_> {
     }
 
     fn start(&self, agent: Agent, mode: Mode) -> Result<()> {
-        agent.start(&self.template.config.test, WORKDIR, &self.who, mode)
+        agent.start(self.template.config, WORKDIR, &self.who, mode)
     }
 
     /// Waits for the end of the tests in a fork, or of their time. What they had

@@ -9,6 +9,7 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, watch};
 use tokio::time;
 
-use crate::{UNANSWERED, UNANSWERED_SAID};
+use crate::UNANSWERED;
 
 /// What the tests are told when no mutant is on. The numbers of mutants start at 1.
 const UNMUTATED: u32 = 0;
@@ -61,6 +62,8 @@ struct State {
     running: Option<Instant>,
     /// What a test leaves that could not ask here.
     unanswered: Option<PathBuf>,
+    /// Whether one has written so.
+    cried: Arc<AtomicBool>,
 }
 
 impl State {
@@ -96,6 +99,8 @@ pub struct Command {
     pub user: Option<(u32, u32)>,
     /// Whether it stops at each mutant it reaches for the first time.
     pub hold: bool,
+    /// What a test writes that could not ask here, and nothing else.
+    pub cry: String,
 }
 
 /// How the tests ended.
@@ -220,8 +225,15 @@ impl Agent {
         let mut child = child
             .spawn()
             .map_err(|error| Refused(format!("cannot run sh in {}: {error}", command.cwd)))?;
-        let output = Tail::of(child.stdout.take().expect("it is piped"));
-        let errors = Tail::of(child.stderr.take().expect("it is piped"));
+        state.cried = Arc::default();
+        let heard = || Cry {
+            words: command.cry.clone().into_bytes(),
+            before: Vec::new(),
+            heard: Arc::clone(&state.cried),
+        };
+        // Errors may go where the output does.
+        let output = Tail::of(child.stdout.take().expect("it is piped"), heard());
+        let errors = Tail::of(child.stderr.take().expect("it is piped"), heard());
         state.run = Run::Going;
         state.hold = command.hold;
         state.passed.clear();
@@ -268,8 +280,8 @@ impl Agent {
         // One that cannot be looked for may be there.
         let is_marked = mark.is_some_and(|mark| mark.try_exists().unwrap_or(true));
         Next {
-            broken: is_marked || is_said(&event),
             event,
+            broken: is_marked || state.cried.load(Ordering::SeqCst),
             ran: state.ran(),
         }
     }
@@ -379,19 +391,35 @@ impl Agent {
     }
 }
 
-/// Whether the output has what a test says that could not ask here.
-fn is_said(event: &Event) -> bool {
-    let said = UNANSWERED_SAID.as_bytes();
-    matches!(event, Event::Exited(Exited { output, .. })
-        if output.windows(said.len()).any(|part| part == said))
-}
-
 fn code(ended: io::Result<ExitStatus>) -> i32 {
     match ended {
         Ok(status) => status
             .code()
             .unwrap_or_else(|| SIGNALLED + status.signal().unwrap_or_default()),
         Err(_) => SIGNALLED,
+    }
+}
+
+/// Listens for some words in all that a command writes, of which only the end is kept.
+struct Cry {
+    words: Vec<u8>,
+    /// The end of what was heard: the words may come in two parts.
+    before: Vec<u8>,
+    heard: Arc<AtomicBool>,
+}
+
+impl Cry {
+    fn listen(&mut self, more: &[u8]) {
+        let length = self.words.len();
+        if length == 0 {
+            return;
+        }
+        self.before.extend(more);
+        if self.before.windows(length).any(|part| part == self.words) {
+            self.heard.store(true, Ordering::SeqCst);
+        }
+        let old = self.before.len().saturating_sub(length - 1);
+        self.before.drain(..old);
     }
 }
 
@@ -402,13 +430,14 @@ struct Tail {
 }
 
 impl Tail {
-    fn of(mut pipe: impl AsyncRead + Unpin + Send + 'static) -> Self {
+    fn of(mut pipe: impl AsyncRead + Unpin + Send + 'static, mut cry: Cry) -> Self {
         let kept = Arc::new(Mutex::new(Vec::new()));
         let reader = tokio::spawn({
             let kept = Arc::clone(&kept);
             async move {
                 let mut chunk = vec![0; 16 << 10];
                 while let Ok(1..) = pipe.read(&mut chunk).await.inspect(|read| {
+                    cry.listen(&chunk[..*read]);
                     let mut kept = kept.lock().expect("lock poisoned");
                     kept.extend(&chunk[..*read]);
                     // Not every time, which would move it all for each chunk.

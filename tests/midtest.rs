@@ -150,6 +150,59 @@ fn a_point_or_a_fork_that_fails_costs_one_mutant_its_verdict_and_no_other() {
     assert_nothing_left(&vx);
 }
 
+/// Lints that a project makes errors, or that are, would refuse some of these mutants in
+/// a build of their own, and not in the one with all of them.
+#[test]
+fn what_the_compiler_warns_of_decides_nothing_in_either_engine() {
+    let source = "\
+#![forbid(unused)]
+
+pub fn known() -> i32 {
+    let n = 2;
+    [1, 2][n - 1] + 8 / (1 + 1)
+}
+
+pub mod strict {
+    #![deny(warnings)]
+    macro_rules! zero {
+        () => { 0 };
+    }
+
+    pub fn some(x: u32) -> bool {
+        x > 0 && x > zero!()
+    }
+
+    pub fn not(x: bool) -> bool {
+        if !(x) { true } else { !{x} }
+    }
+}
+";
+    let tests = "\
+use project::strict::{not, some};
+
+#[test]
+fn numbers() {
+    assert_eq!(project::known(), 6);
+    assert!(some(1) && not(false) && !not(true));
+}
+";
+    let (project, machines) = project_of("midtest-lints", source, tests);
+    let forked = runner::run(&with_agent(cluster(&machines)), &project, &config());
+    let mut config = config();
+    config.engine = Engine::Legacy;
+    let rebuilt = runner::run(&cluster(&machines), &project, &config);
+    let verdicts = |report: &Report| -> Vec<(String, &str)> {
+        let tested = report.tested.iter();
+        let tested = tested.map(|one| (one.mutant.to_string(), one.outcome.label()));
+        tested.collect()
+    };
+    let (forked, rebuilt) = (forked.expect("it finishes"), rebuilt.expect("it finishes"));
+    assert_eq!(verdicts(&forked), verdicts(&rebuilt));
+    assert_eq!(forked.decided(How::Rebuilt), 0);
+    let count = |outcome| forked.count(&outcome);
+    assert_eq!((count(Outcome::Killed), count(Outcome::Survived)), (7, 3));
+}
+
 /// A whole run as this mutant takes 4 s, of which the fork runs the last two.
 #[test]
 fn what_ran_before_the_fork_is_part_of_the_time_that_a_mutant_has() {
