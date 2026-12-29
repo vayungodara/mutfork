@@ -9,7 +9,7 @@ mutfork runs the tests once, in a VM together with their database. Where a chang
 - [What it found in crates.io](#on-the-job-queue-of-cratesio): a change that turns the retry backoff around, and that no test notices
 - [When a fork is worth it](#is-a-fork-worth-it), and when a plain copy of the database is faster
 
-[![A frame of the demo video: the running VM at the bottom, and above it eight forks of its one test, four of them still running and four already caught](docs/og.png)](https://mutfork.vercel.app/)
+[![A frame of the demo video: the running VM at the bottom, and above it eight forks of its one test, three of them still running and five already caught](docs/og.png)](https://mutfork.vercel.app/)
 
 ## How it works
 

@@ -1,152 +1,139 @@
 WEBVTT
 
-00:00:00.550 --> 00:00:02.630
+00:00:00.550 --> 00:00:03.110 line:1%
 This line is from crates.io.
 
-00:00:02.630 --> 00:00:07.310
-It decides how long a failed job
-waits before it's tried again.
+00:00:03.110 --> 00:00:07.040 line:1%
+It decides how long a failed job waits before it's tried again.
 
-00:00:07.610 --> 00:00:09.590
+00:00:07.090 --> 00:00:09.820 line:1%
 Every failure doubles the wait.
 
-00:00:10.140 --> 00:00:11.759
+00:00:10.120 --> 00:00:12.200 line:1%
 Now change one character.
 
-00:00:11.759 --> 00:00:15.450
-Every failure halves it, and
-all of its tests still pass.
+00:00:12.200 --> 00:00:16.530 line:1%
+Every failure halves it, and all of its tests still pass.
 
-00:00:16.950 --> 00:00:19.643
+00:00:17.780 --> 00:00:20.740 line:1%
 Finding that is called mutation testing.
 
-00:00:19.643 --> 00:00:23.480
-You break the code on purpose,
-and see if a test notices.
+00:00:20.740 --> 00:00:24.350 line:1%
+You break the code on purpose, and see if a test notices.
 
-00:00:23.780 --> 00:00:26.864
-The slow part is that every
-change needs its own
+00:00:24.400 --> 00:00:28.080 line:1%
+The slow part is that every change needs its own build,
 
-00:00:26.864 --> 00:00:30.140
-build, and its own run of
-the tests from the start.
+00:00:28.080 --> 00:00:30.650 line:1%
+and its own run of the tests from the start.
 
-00:00:31.040 --> 00:00:34.926
-mutfork runs on Virtax, which
-can fork a running VM.
+00:00:31.300 --> 00:00:35.460 line:1%
+mutfork runs on Virtax, which can fork a running VM.
 
-00:00:34.926 --> 00:00:40.830
+00:00:35.460 --> 00:00:37.940 line:1%
 So it puts all the changes in one build,
+
+00:00:37.940 --> 00:00:40.670 line:1%
 switched off, and runs the tests once.
 
-00:00:41.530 --> 00:00:45.404
-In this test, three threads
-pay sellers at the same time.
+00:00:41.120 --> 00:00:45.280 line:1%
+In this test, three threads pay sellers at the same time.
 
-00:00:45.404 --> 00:00:48.190
+00:00:45.280 --> 00:00:48.090 line:1%
 Each one has a Postgres transaction open.
 
-00:00:48.790 --> 00:00:52.860
-When they get to a line where a change
-matters, everything stands still.
+00:00:48.440 --> 00:00:51.240 line:1%
+When they get to a line where a change matters,
 
-00:00:53.760 --> 00:00:56.659
+00:00:51.240 --> 00:00:53.010 line:1%
+everything stands still.
+
+00:00:53.660 --> 00:00:56.700 line:1%
 Virtax captures the whole machine like that.
 
-00:00:56.659 --> 00:00:59.690
-The original goes on, and
-a fork of it starts.
+00:00:56.700 --> 00:00:59.830 line:1%
+The original goes on, and a fork of it starts.
 
-00:01:00.690 --> 00:01:03.869
-The fork wakes up in the
-middle of the same line.
+00:01:00.580 --> 00:01:03.460 line:1%
+The fork wakes up in the middle of the same line.
 
-00:01:03.869 --> 00:01:08.280
-The same three transactions are open,
-and one change is switched on.
+00:01:03.460 --> 00:01:07.870 line:1%
+The same three transactions are open, and one change is switched on.
 
-00:01:12.880 --> 00:01:15.996
-Eleven forks, and in all
-eleven a test fails.
+00:01:12.220 --> 00:01:16.540 line:1%
+Eleven forks, and in all eleven a test fails.
 
-00:01:15.996 --> 00:01:17.450
+00:01:16.540 --> 00:01:17.910 line:1%
 That's what you want.
 
-00:01:17.950 --> 00:01:21.480
-The twelfth change never made a
-difference in the whole run.
+00:01:18.160 --> 00:01:21.760 line:1%
+The twelfth change never made a difference in the whole run.
 
-00:01:21.480 --> 00:01:23.010
+00:01:21.760 --> 00:01:23.610 line:1%
 That's a gap in the tests.
 
-00:01:24.310 --> 00:01:26.517
+00:01:24.660 --> 00:01:26.820 line:1%
 This is what the compiler gets.
 
-00:01:26.517 --> 00:01:30.860
-The operator asks a small agent
-in the VM which change it is.
+00:01:26.820 --> 00:01:31.310 line:1%
+The operator asks a small agent in the VM which change it is.
 
-00:01:31.210 --> 00:01:34.452
-The agent keeps it waiting
-until the capture's done.
+00:01:31.410 --> 00:01:34.610 line:1%
+The agent keeps it waiting until the capture's done.
 
-00:01:34.452 --> 00:01:37.944
-When Virtax starts the fork,
-it tells the agent in there
+00:01:34.610 --> 00:01:37.890 line:1%
+When Virtax starts the fork, it tells the agent in there
 
-00:01:37.944 --> 00:01:41.560
-that it's a copy, and that agent
-gives a different answer.
+00:01:37.890 --> 00:01:41.340 line:1%
+that it's a copy, and that agent gives a different answer.
 
-00:01:42.660 --> 00:01:44.891
+00:01:42.190 --> 00:01:44.470 line:1%
 The fork also prints its threads,
 
-00:01:44.891 --> 00:01:48.610
-its database sessions, and
-when each transaction began.
+00:01:44.470 --> 00:01:48.200 line:1%
+its database sessions, and when each transaction began.
 
-00:01:48.910 --> 00:01:53.180
+00:01:48.250 --> 00:01:50.170 line:1%
 They're the same as in the original,
+
+00:01:50.170 --> 00:01:52.260 line:1%
 because nothing was started again.
 
-00:01:54.380 --> 00:01:56.781
+00:01:53.210 --> 00:01:55.690 line:1%
 Copying the database can't do this.
 
-00:01:56.781 --> 00:01:59.800
+00:01:55.690 --> 00:01:58.740 line:1%
 Postgres refuses while somebody's connected.
 
-00:02:00.900 --> 00:02:04.080
-These are real times from
-a server in Frankfurt.
+00:01:59.590 --> 00:02:02.710 line:1%
+These are real times from a server in Frankfurt.
 
-00:02:04.080 --> 00:02:08.320
-When the tests are this quick,
-plain database copies are faster.
+00:02:02.710 --> 00:02:06.640 line:1%
+When the tests are this quick, plain database copies are faster.
 
-00:02:09.320 --> 00:02:13.716
-But say it takes thirty seconds to
-get to the code you care about.
+00:02:07.390 --> 00:02:11.150 line:1%
+But say it takes thirty seconds to get to the code you care about.
 
-00:02:13.716 --> 00:02:16.114
+00:02:11.150 --> 00:02:13.710 line:1%
 The copies wait for that every time.
 
-00:02:16.114 --> 00:02:17.380
+00:02:13.710 --> 00:02:15.800 line:1%
 mutfork waits once.
 
-00:02:18.680 --> 00:02:21.637
+00:02:16.850 --> 00:02:20.450 line:1%
 Then it got the job queue of crates.io.
 
-00:02:21.637 --> 00:02:24.290
+00:02:20.450 --> 00:02:23.180 line:1%
 Eleven changes, and three survived.
 
-00:02:24.690 --> 00:02:27.272
+00:02:23.330 --> 00:02:26.610 line:1%
 Its readme promises exponential backoff.
 
-00:02:27.272 --> 00:02:32.500
+00:02:26.610 --> 00:02:29.490 line:1%
 The code does that, but no test checks it,
+
+00:02:29.490 --> 00:02:31.580 line:1%
 so nothing would tell you if it broke.
 
-00:02:33.500 --> 00:02:36.830
-The code, every run and all
-the numbers are on GitHub.
+00:02:32.330 --> 00:02:36.420 line:1%
+The code, every run and all the numbers are on GitHub.
