@@ -190,6 +190,8 @@ PATH=$HOME/.cargo/bin:$PATH
 export CARGO_TARGET_DIR="$HOME/mutfork-live/target" VIRTAX_API="$2"
 id=$1 quick=$3 bench=$4 note=$5 key=$HOME/.config/virtax/api-key out=$HOME/mutfork-live/results
 cd ~/mutfork-live/src
+# Only once the run that goes has removed what it made: a shell waits for it to end.
+trap 'exit 1' INT TERM
 status=0
 VIRTAX_API_KEY=$(cat "$key") cargo test --release --locked --test live_virtax -- --ignored || status=1
 # $bench is many words.

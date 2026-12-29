@@ -17,6 +17,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mutfork=${CARGO_TARGET_DIR:-$root/target}/release/mutfork
 cargo build --quiet --release --locked --manifest-path "$root/Cargo.toml"
 
+# Not before the benchmark that goes has removed what it made.
+trap 'exit 1' INT TERM
 unclean=
 for example in ${EXAMPLES:-postgres-settlement postgres-orders stateful-ledger}; do
     "$mutfork" bench "$root/examples/$example" --out "$out/$example" "$@" ||
