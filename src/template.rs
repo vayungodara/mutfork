@@ -26,8 +26,9 @@ const TIMEOUT_GRACE: Duration = Duration::from_secs(10);
 /// How long the name of a database can be: PostgreSQL cuts off what is longer, and
 /// it would be another database's.
 const NAME_LIMIT: usize = 63;
-/// What a shell says of a command that `timeout -s KILL` ended.
-const KILLED: i32 = 137;
+/// What a shell says of a command that `timeout -s KILL` ended: GNU's dies with it, and
+/// that of uutils, which Ubuntu 26.04 has, says that the time was up.
+const KILLED: [i32; 2] = [137, 124];
 
 /// The database that the tests use, as in `ORDERS_DATABASE=shop@127.0.0.1:5432/orders`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,7 +194,9 @@ fn directory(worker: usize) -> String {
 fn judged(exit: Exit, took: Duration, seconds: u64) -> Outcome {
     match exit {
         Exit::Code(0) => Outcome::Survived,
-        Exit::Code(KILLED) if took >= Duration::from_secs(seconds) => Outcome::TimedOut,
+        Exit::Code(code) if KILLED.contains(&code) && took >= Duration::from_secs(seconds) => {
+            Outcome::TimedOut
+        }
         Exit::Code(_) => Outcome::Killed,
         Exit::TimedOut => Outcome::TimedOut,
     }
@@ -335,12 +338,11 @@ impl OneVm<'_> {
                 ..
             } = &self.database;
             // Nothing else ends what the tests have started: this VM stays.
+            // shortcut: uutils' kills only the shell, so a test that never ends goes on
+            // beside the next ones. Kill by process group if images with it matter.
             let seconds = timeout.as_secs().max(1);
-            // The tests' own 137 becomes another failure: it is said of a timeout.
-            let test = format!(
-                "({}\n); code=$?; [ $code != {KILLED} ] || code=1; exit $code",
-                self.config.test
-            );
+            // Every failure of the tests is a 1: the other codes are said of a timeout.
+            let test = format!("({}\n); [ $? = 0 ] || exit 1", self.config.test);
             let test = format!(
                 "export {variable}={host}:{port}/{copy}; timeout -s KILL {seconds} sh -c {}",
                 quoted(&test)
@@ -426,9 +428,14 @@ mod tests {
 
     #[test]
     fn tests_that_end_with_the_code_of_a_kill_have_not_timed_out() {
-        let after = |millis| judged(Exit::Code(KILLED), Duration::from_millis(millis), 10);
-        assert_eq!(after(9_000), Outcome::Killed);
-        assert_eq!(after(10_050), Outcome::TimedOut);
+        for code in KILLED {
+            let after = |millis| judged(Exit::Code(code), Duration::from_millis(millis), 10);
+            assert_eq!(after(9_000), Outcome::Killed);
+            assert_eq!(after(10_050), Outcome::TimedOut);
+        }
+        // A failure of the tests is never one of the time, however long it took.
+        let failed = judged(Exit::Code(1), Duration::from_secs(11), 10);
+        assert_eq!(failed, Outcome::Killed);
     }
 
     #[test]
