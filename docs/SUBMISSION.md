@@ -12,7 +12,9 @@ Mutation testing breaks your code on purpose and checks that your tests notice. 
 
 mutfork sets everything up once. It boots one Virtax VM, starts the database in it, fills it, builds the project and captures the VM while it's running. Then every mutant gets its own fork from that point. The database is the same process, still running and still full, so there's nothing to reset. When a mutant is done its VM and disk are removed.
 
-It ran live on two real databases, on Virtax 0.1.21 and one 8 vCPU server:
+There's a second engine that forks later, in the middle of a test. It builds every mutant into one binary, all of them switched off, and runs the tests once. When a test gets to a line where a mutant would change something, the test stands still there, the VM is captured, and a fork carries on from that exact spot with the mutant switched on. It still has the threads and the open database transactions the test had. The settlement example forks with three transactions open, and PostgreSQL won't copy a database while someone is using it.
+
+The first engine ran live on two real databases, on Virtax 0.1.21 and one 8 vCPU server:
 
 | At `-j 4` | Redis ledger | PostgreSQL orders |
 | - | -: | -: |
@@ -32,9 +34,19 @@ The PostgreSQL tests are the rough ones. Eight buyers race for the last three it
 
 Redis at `-j 8` was slower than at `-j 4`, 22.8 s, because eight Rust builds don't fit on 8 vCPUs. PostgreSQL wasn't run at `-j 8`. Every setting ran once.
 
-**What it uses in Virtax:** `vx machine capture` for the live point, `vx disk copy` and `vx machine create --point` for each fork, `vx machine exec` and `vx machine fs write` to test the mutant, and tags to find and remove everything it made.
+There's also a comparison of the two engines with plain database copies, on the settlement example with 12 mutants. It's five runs of each, four mutants at a time. It ran in nested VMs on a shared desktop, so only compare these times with each other:
 
-**What is new:** Tools like cargo-mutants copy the source tree for each parallel job, and a database is outside that copy. mutfork forks the whole running machine. All of its code was written during the hackathon.
+| Median of five runs | Tests as they are | Tests that take 30 s to start |
+| - | -: | -: |
+| Copying the database, no forks | 2.8 s | 92.9 s |
+| Forking in the middle of a test | 18.2 s | 48.0 s |
+| Forking before the build | 54.9 s | 140.7 s |
+
+If your tests are quick and only use one PostgreSQL database, copying it is a lot faster than forking. Forking in the middle of a test wins when the tests take a while to get going, because they only do that once. It also works where a database copy can't, like with an open transaction or with Redis.
+
+**What it uses in Virtax:** The Rust SDK for everything. It captures the running VM as a point, and every fork is a machine started from a point on its own copy of the disk. The mid-test engine adds a guest service of its own. Virtax tells it through the `after-start-from-point` hook that it's in a fork now, and that's when it switches the mutant on. Tags are how it finds and removes everything it made.
+
+**What is new:** Tools like cargo-mutants copy the source tree for each parallel job, and a database is outside that copy. mutfork forks the whole running machine. Building all mutants into one binary is an old idea, but forking a running test at the line where the mutant starts to matter isn't something a copy of files or of a database can do. All of its code was written during the hackathon.
 
 **Repository:** https://github.com/vayungodara/mutfork
 

@@ -136,7 +136,26 @@ Both engines have to agree. `tests/` compares them on every mutant of every exam
 
 ### Is a fork worth it?
 
-<!-- BENCH -->
+Not for a small suite on one PostgreSQL database: copying the database is faster. It is for tests that take long to reach the mutant, and for state that a copy of the database does not have.
+
+`mutfork bench` ran all 12 mutants of `examples/postgres-settlement` with each engine, five times at each setting, on 29 December 2026. These are medians of the wall clock:
+
+| Engine | `-j 1` | `-j 2` | `-j 4` | `-j 8` | `-j 4`, tests that start with 30 s of sleep |
+| - | -: | -: | -: | -: | -: |
+| `pg-template`, no forks | **7.7 s** | **2.7 s** | **2.8 s** | **1.8 s** | 92.9 s |
+| `midtest` | 26.9 s | 22.3 s | 18.2 s | 18.4 s | **48.0 s** |
+| `legacy` | 84.3 s | 58.6 s | 54.9 s | 52.5 s | 140.7 s |
+
+**These times are not from the host above.** The VMs were nested three deep on a shared desktop, on a machine with 6 processors and 9 GiB, with 512 MiB for each VM. Compare the engines with each other, and not these times with the first table. The benchmark has not run on a server yet.
+
+- `midtest` took about a third of `legacy`'s time at every setting. It builds once and not once for each mutant.
+- `pg-template` was 3.5 to 10 times as fast as `midtest`. These tests take less than a second, and copying their database took 87 ms at `-j 4`.
+- With the sleep, `midtest` was 1.9 times as fast as `pg-template`. It waits those 30 s once, and the others wait them for every mutant. By these two measurements both would take the same with a start of about 8 s, which was not tried.
+- A fork at `-j 4` ran after 1.4 s with `midtest` (p95 2.2 s, max 2.3 s) and after 149 ms with `legacy` (p95 258 ms, max 344 ms). The first answer from the database in it took 4.4 s and 4.0 s, because four VMs share those 6 processors. Capturing the VM took 239 ms (p95 751 ms, max 1.6 s).
+
+Every run that ended had the same verdicts, 11 killed and 1 survived, and no run left anything on the cluster. Two of the 60 runs without the sleep did not end: `pg-template` at `-j 8` found no memory for its 4 GiB VM. That setting ran five times more afterwards, by itself, and 1.8 s is from those. The three that had ended took 2.7 s.
+
+All tables are in [`benchmarks/engines/`](benchmarks/engines).
 
 ### How state bleed is caught
 

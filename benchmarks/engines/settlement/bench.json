@@ -1,0 +1,708 @@
+{
+  "cells": [
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 1,
+      "copy_latency": {
+        "count": 60,
+        "max_ms": 71.9,
+        "mean_ms": 48.4,
+        "p50_ms": 51.9,
+        "p95_ms": 65.9
+      },
+      "engine": "pg-template",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 59.2,
+        "mean_ms": 44.2,
+        "p50_ms": 43.5,
+        "p95_ms": 56.0
+      },
+      "fork_latency": null,
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 963.7,
+        "mean_ms": 601.8,
+        "p50_ms": 601.7,
+        "p95_ms": 896.9
+      },
+      "prepare": {
+        "max_ms": 60024.3,
+        "median_ms": 56432.2,
+        "min_ms": 51609.3
+      },
+      "runs": 5,
+      "speedup_over_legacy": 10.92,
+      "speedup_over_pg_template": 1.0,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 8516.8,
+        "median_ms": 7722.2,
+        "min_ms": 4313.4
+      },
+      "walls_ms": [
+        8271.9,
+        4313.4,
+        7284.5,
+        8516.8,
+        7722.2
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 1,
+      "copy_latency": null,
+      "engine": "legacy",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 1912.7,
+        "mean_ms": 1324.6,
+        "p50_ms": 1247.8,
+        "p95_ms": 1739.3
+      },
+      "fork_latency": {
+        "count": 60,
+        "max_ms": 112.0,
+        "mean_ms": 68.2,
+        "p50_ms": 66.9,
+        "p95_ms": 95.2
+      },
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 8888.6,
+        "mean_ms": 7004.1,
+        "p50_ms": 6879.8,
+        "p95_ms": 8030.5
+      },
+      "prepare": {
+        "max_ms": 60699.3,
+        "median_ms": 58711.6,
+        "min_ms": 56620.7
+      },
+      "runs": 5,
+      "speedup_over_legacy": 1.0,
+      "speedup_over_pg_template": 0.09,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 90628.9,
+        "median_ms": 84306.0,
+        "min_ms": 76401.6
+      },
+      "walls_ms": [
+        81295.7,
+        90628.9,
+        76401.6,
+        84306.0,
+        87618.0
+      ]
+    },
+    {
+      "activation_latency": {
+        "count": 55,
+        "max_ms": 946.0,
+        "mean_ms": 614.7,
+        "p50_ms": 585.5,
+        "p95_ms": 818.0
+      },
+      "capture_latency": {
+        "count": 55,
+        "max_ms": 856.2,
+        "mean_ms": 238.6,
+        "p50_ms": 108.0,
+        "p95_ms": 631.9
+      },
+      "concurrency": 1,
+      "copy_latency": null,
+      "engine": "midtest",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 2167.3,
+        "mean_ms": 1787.1,
+        "p50_ms": 1773.4,
+        "p95_ms": 2014.8
+      },
+      "fork_latency": {
+        "count": 55,
+        "max_ms": 894.4,
+        "mean_ms": 564.0,
+        "p50_ms": 538.2,
+        "p95_ms": 782.0
+      },
+      "mutant_time": {
+        "count": 55,
+        "max_ms": 3367.2,
+        "mean_ms": 2333.0,
+        "p50_ms": 2249.3,
+        "p95_ms": 3038.1
+      },
+      "prepare": {
+        "max_ms": 64448.3,
+        "median_ms": 58403.3,
+        "min_ms": 57869.3
+      },
+      "runs": 5,
+      "speedup_over_legacy": 3.14,
+      "speedup_over_pg_template": 0.29,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 31600.2,
+        "median_ms": 26891.7,
+        "min_ms": 25888.2
+      },
+      "walls_ms": [
+        31600.2,
+        25888.2,
+        26891.7,
+        25891.2,
+        28426.9
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 2,
+      "copy_latency": {
+        "count": 60,
+        "max_ms": 179.1,
+        "mean_ms": 51.1,
+        "p50_ms": 47.4,
+        "p95_ms": 69.6
+      },
+      "engine": "pg-template",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 146.5,
+        "mean_ms": 69.7,
+        "p50_ms": 63.3,
+        "p95_ms": 134.5
+      },
+      "fork_latency": null,
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 676.8,
+        "mean_ms": 456.6,
+        "p50_ms": 443.8,
+        "p95_ms": 576.9
+      },
+      "prepare": {
+        "max_ms": 68617.9,
+        "median_ms": 66680.5,
+        "min_ms": 64395.7
+      },
+      "runs": 5,
+      "speedup_over_legacy": 21.59,
+      "speedup_over_pg_template": 1.0,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 4,
+        "memory": "1024M"
+      },
+      "wall": {
+        "max_ms": 2977.9,
+        "median_ms": 2716.0,
+        "min_ms": 2623.3
+      },
+      "walls_ms": [
+        2623.3,
+        2716.7,
+        2977.9,
+        2673.8,
+        2716.0
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 2,
+      "copy_latency": null,
+      "engine": "legacy",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 3100.3,
+        "mean_ms": 2235.1,
+        "p50_ms": 2250.4,
+        "p95_ms": 2723.0
+      },
+      "fork_latency": {
+        "count": 60,
+        "max_ms": 176.1,
+        "mean_ms": 96.0,
+        "p50_ms": 87.9,
+        "p95_ms": 160.2
+      },
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 11539.4,
+        "mean_ms": 9667.6,
+        "p50_ms": 9597.7,
+        "p95_ms": 10753.5
+      },
+      "prepare": {
+        "max_ms": 57251.4,
+        "median_ms": 52695.9,
+        "min_ms": 52110.3
+      },
+      "runs": 5,
+      "speedup_over_legacy": 1.0,
+      "speedup_over_pg_template": 0.05,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 61149.7,
+        "median_ms": 58624.1,
+        "min_ms": 55656.7
+      },
+      "walls_ms": [
+        61054.4,
+        61149.7,
+        56335.8,
+        58624.1,
+        55656.7
+      ]
+    },
+    {
+      "activation_latency": {
+        "count": 55,
+        "max_ms": 1488.3,
+        "mean_ms": 962.5,
+        "p50_ms": 950.5,
+        "p95_ms": 1271.2
+      },
+      "capture_latency": {
+        "count": 55,
+        "max_ms": 1105.5,
+        "mean_ms": 293.1,
+        "p50_ms": 183.0,
+        "p95_ms": 845.0
+      },
+      "concurrency": 2,
+      "copy_latency": null,
+      "engine": "midtest",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 3136.8,
+        "mean_ms": 2207.8,
+        "p50_ms": 2126.4,
+        "p95_ms": 2839.8
+      },
+      "fork_latency": {
+        "count": 55,
+        "max_ms": 1418.9,
+        "mean_ms": 893.7,
+        "p50_ms": 881.5,
+        "p95_ms": 1197.3
+      },
+      "mutant_time": {
+        "count": 55,
+        "max_ms": 4834.5,
+        "mean_ms": 3383.9,
+        "p50_ms": 3390.1,
+        "p95_ms": 4292.2
+      },
+      "prepare": {
+        "max_ms": 67167.5,
+        "median_ms": 57462.5,
+        "min_ms": 53965.8
+      },
+      "runs": 5,
+      "speedup_over_legacy": 2.62,
+      "speedup_over_pg_template": 0.12,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 23215.9,
+        "median_ms": 22336.0,
+        "min_ms": 18916.7
+      },
+      "walls_ms": [
+        23215.9,
+        22165.5,
+        22336.0,
+        18916.7,
+        23048.9
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 4,
+      "copy_latency": {
+        "count": 60,
+        "max_ms": 423.0,
+        "mean_ms": 99.9,
+        "p50_ms": 87.9,
+        "p95_ms": 176.7
+      },
+      "engine": "pg-template",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 167.6,
+        "mean_ms": 99.7,
+        "p50_ms": 99.0,
+        "p95_ms": 151.0
+      },
+      "fork_latency": null,
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 2129.7,
+        "mean_ms": 975.0,
+        "p50_ms": 838.2,
+        "p95_ms": 2006.0
+      },
+      "prepare": {
+        "max_ms": 86103.8,
+        "median_ms": 77323.9,
+        "min_ms": 74939.3
+      },
+      "runs": 5,
+      "speedup_over_legacy": 19.56,
+      "speedup_over_pg_template": 1.0,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 6,
+        "memory": "2048M"
+      },
+      "wall": {
+        "max_ms": 3481.3,
+        "median_ms": 2807.9,
+        "min_ms": 2426.6
+      },
+      "walls_ms": [
+        2590.0,
+        2426.6,
+        2807.9,
+        3350.8,
+        3481.3
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 4,
+      "copy_latency": null,
+      "engine": "legacy",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 5868.5,
+        "mean_ms": 3989.6,
+        "p50_ms": 4015.0,
+        "p95_ms": 5409.6
+      },
+      "fork_latency": {
+        "count": 60,
+        "max_ms": 344.3,
+        "mean_ms": 164.2,
+        "p50_ms": 150.0,
+        "p95_ms": 258.1
+      },
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 21189.8,
+        "mean_ms": 18016.6,
+        "p50_ms": 17850.6,
+        "p95_ms": 20342.8
+      },
+      "prepare": {
+        "max_ms": 56039.0,
+        "median_ms": 55179.3,
+        "min_ms": 51740.3
+      },
+      "runs": 5,
+      "speedup_over_legacy": 1.0,
+      "speedup_over_pg_template": 0.05,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 57260.2,
+        "median_ms": 54916.4,
+        "min_ms": 51049.8
+      },
+      "walls_ms": [
+        56785.4,
+        54916.4,
+        54214.6,
+        51049.8,
+        57260.2
+      ]
+    },
+    {
+      "activation_latency": {
+        "count": 55,
+        "max_ms": 2446.7,
+        "mean_ms": 1633.7,
+        "p50_ms": 1558.7,
+        "p95_ms": 2358.0
+      },
+      "capture_latency": {
+        "count": 55,
+        "max_ms": 1577.9,
+        "mean_ms": 331.1,
+        "p50_ms": 239.3,
+        "p95_ms": 751.6
+      },
+      "concurrency": 4,
+      "copy_latency": null,
+      "engine": "midtest",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 5484.7,
+        "mean_ms": 4095.5,
+        "p50_ms": 4360.7,
+        "p95_ms": 5108.1
+      },
+      "fork_latency": {
+        "count": 55,
+        "max_ms": 2323.1,
+        "mean_ms": 1532.3,
+        "p50_ms": 1449.6,
+        "p95_ms": 2208.3
+      },
+      "mutant_time": {
+        "count": 55,
+        "max_ms": 7631.8,
+        "mean_ms": 5190.9,
+        "p50_ms": 4972.6,
+        "p95_ms": 6808.0
+      },
+      "prepare": {
+        "max_ms": 59103.2,
+        "median_ms": 54999.6,
+        "min_ms": 52584.7
+      },
+      "runs": 5,
+      "speedup_over_legacy": 3.01,
+      "speedup_over_pg_template": 0.15,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 20577.6,
+        "median_ms": 18233.6,
+        "min_ms": 17969.4
+      },
+      "walls_ms": [
+        18233.6,
+        17969.4,
+        19848.6,
+        20577.6,
+        18100.9
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 8,
+      "copy_latency": {
+        "count": 36,
+        "max_ms": 563.6,
+        "mean_ms": 256.0,
+        "p50_ms": 279.9,
+        "p95_ms": 456.0
+      },
+      "engine": "pg-template",
+      "failed_runs": 2,
+      "first_query_latency": {
+        "count": 30,
+        "max_ms": 278.3,
+        "mean_ms": 173.1,
+        "p50_ms": 166.4,
+        "p95_ms": 274.8
+      },
+      "fork_latency": null,
+      "mutant_time": {
+        "count": 36,
+        "max_ms": 2070.1,
+        "mean_ms": 1437.0,
+        "p50_ms": 1391.5,
+        "p95_ms": 2069.2
+      },
+      "prepare": {
+        "max_ms": 90820.7,
+        "median_ms": 89274.2,
+        "min_ms": 83533.3
+      },
+      "runs": 3,
+      "speedup_over_legacy": null,
+      "speedup_over_pg_template": null,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 6,
+        "memory": "4096M"
+      },
+      "wall": {
+        "max_ms": 2752.8,
+        "median_ms": 2682.5,
+        "min_ms": 2031.4
+      },
+      "walls_ms": [
+        2682.5,
+        2031.4,
+        2752.8
+      ]
+    },
+    {
+      "activation_latency": null,
+      "capture_latency": null,
+      "concurrency": 8,
+      "copy_latency": null,
+      "engine": "legacy",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 11730.1,
+        "mean_ms": 8143.3,
+        "p50_ms": 8867.4,
+        "p95_ms": 10783.0
+      },
+      "fork_latency": {
+        "count": 60,
+        "max_ms": 886.6,
+        "mean_ms": 379.5,
+        "p50_ms": 324.7,
+        "p95_ms": 749.3
+      },
+      "mutant_time": {
+        "count": 60,
+        "max_ms": 40839.9,
+        "mean_ms": 29552.0,
+        "p50_ms": 33417.6,
+        "p95_ms": 39469.2
+      },
+      "prepare": {
+        "max_ms": 62022.6,
+        "median_ms": 55125.3,
+        "min_ms": 53010.3
+      },
+      "runs": 5,
+      "speedup_over_legacy": 1.0,
+      "speedup_over_pg_template": null,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 57074.2,
+        "median_ms": 52549.7,
+        "min_ms": 49666.6
+      },
+      "walls_ms": [
+        57074.2,
+        50931.9,
+        52549.7,
+        49666.6,
+        53270.4
+      ]
+    },
+    {
+      "activation_latency": {
+        "count": 55,
+        "max_ms": 4338.0,
+        "mean_ms": 2693.8,
+        "p50_ms": 2729.5,
+        "p95_ms": 3920.0
+      },
+      "capture_latency": {
+        "count": 55,
+        "max_ms": 1677.4,
+        "mean_ms": 460.4,
+        "p50_ms": 390.2,
+        "p95_ms": 1152.4
+      },
+      "concurrency": 8,
+      "copy_latency": null,
+      "engine": "midtest",
+      "failed_runs": 0,
+      "first_query_latency": {
+        "count": 50,
+        "max_ms": 10852.9,
+        "mean_ms": 8198.6,
+        "p50_ms": 9099.9,
+        "p95_ms": 10586.3
+      },
+      "fork_latency": {
+        "count": 55,
+        "max_ms": 4200.5,
+        "mean_ms": 2523.2,
+        "p50_ms": 2610.3,
+        "p95_ms": 3632.4
+      },
+      "mutant_time": {
+        "count": 55,
+        "max_ms": 11085.0,
+        "mean_ms": 8173.6,
+        "p50_ms": 8574.9,
+        "p95_ms": 10153.7
+      },
+      "prepare": {
+        "max_ms": 63286.8,
+        "median_ms": 53978.8,
+        "min_ms": 51367.2
+      },
+      "runs": 5,
+      "speedup_over_legacy": 2.85,
+      "speedup_over_pg_template": null,
+      "untried_mutants": 0,
+      "vm": {
+        "cpus": 2,
+        "memory": "512M"
+      },
+      "wall": {
+        "max_ms": 21108.1,
+        "median_ms": 18423.2,
+        "min_ms": 18350.9
+      },
+      "walls_ms": [
+        21108.1,
+        18350.9,
+        18423.2,
+        19258.1,
+        18381.7
+      ]
+    }
+  ],
+  "clean": false,
+  "different_verdicts": [],
+  "image": "docker.io/library/rust:1-slim",
+  "leaked": 0,
+  "mutants": 12,
+  "mutfork": "0.1.0",
+  "note": "VMs nested three deep on a shared desktop: compare the engines with each other, not these times with another host's.",
+  "project": "postgres-settlement",
+  "schema": 1,
+  "virtax": "14b855de77d891b0"
+}
