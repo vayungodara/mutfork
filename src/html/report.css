@@ -11,6 +11,7 @@
   --survived: #dc3c3d;
   --unviable: light-dark(#8a8a8a, #7a7a7a);
   --error: light-dark(#191919, #efefef);
+  --capture: light-dark(#c2408f, #d0569f);
   --fork: light-dark(#257de0, #338ced);
   --build: light-dark(#f47230, #e76624);
   --test: light-dark(#00b894, #00a888);
@@ -126,6 +127,7 @@ article { margin-top: 16px; overflow: hidden; background: var(--surface); border
 .lane i { flex-basis: 0; min-width: 0; }
 .lane i:first-child { border-radius: 4px 0 0 4px; }
 .lane i:last-child { border-radius: 0 4px 4px 0; }
+.capture { background: var(--capture); }
 .fork { background: var(--fork); }
 .build { background: var(--build); }
 .test { background: var(--test); }

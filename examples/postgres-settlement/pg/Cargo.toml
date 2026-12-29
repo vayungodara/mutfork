@@ -1,0 +1,10 @@
+[package]
+name = "pg"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+# Not under `src`, which is what mutfork changes.
+path = "pg.rs"
+doctest = false

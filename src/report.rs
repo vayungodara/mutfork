@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 
 use crate::mutate::Mutant;
-use crate::runner::Config;
+use crate::runner::{Config, Engine};
 
 /// Lines shown around a surviving mutant in the JSON and HTML reports.
 pub(crate) const CONTEXT: usize = 3;
@@ -49,13 +49,38 @@ impl Outcome {
     }
 }
 
+/// What gave a mutant its verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// A fork made before the build, in which it was built and tested whole.
+    Rebuilt,
+    /// A fork made in the middle of a test, where it first made a difference.
+    Forked,
+    /// The run without any mutant, in which it never would have made one.
+    Trunk,
+}
+
+impl How {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rebuilt => "own build",
+            Self::Forked => "mid-test fork",
+            Self::Trunk => "no difference",
+        }
+    }
+}
+
 /// How long each step of one fork took. A step that was not reached is `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Timing {
     /// When the fork was asked for, since the first mutant was.
     pub started: Duration,
+    /// Taking the point for this fork alone, while the tests stood still.
+    pub capture: Option<Duration>,
     /// From asking for the disk copy until the fork ran.
     pub fork: Option<Duration>,
+    /// From the same moment until the fork said that its mutant was on.
+    pub active: Option<Duration>,
     /// Writing the mutant and building it.
     pub build: Option<Duration>,
     pub test: Option<Duration>,
@@ -71,6 +96,7 @@ pub struct Tested {
     pub outcome: Outcome,
     /// The names of the tests that failed.
     pub killed_by: Vec<String>,
+    pub how: How,
     /// Which of the parallel workers ran it, from 0.
     pub worker: usize,
     pub timing: Timing,
@@ -195,6 +221,24 @@ impl Report {
         )
     }
 
+    /// How long it took from asking for a fork made in mid-test until its mutant
+    /// was on.
+    pub fn activations(&self) -> Option<Latency> {
+        let active = self.tested.iter().filter_map(|one| one.timing.active);
+        Latency::of(active.collect())
+    }
+
+    /// How long the tests stood still for each point taken in the middle of them.
+    pub fn captures(&self) -> Option<Latency> {
+        let captures = self.tested.iter().filter_map(|one| one.timing.capture);
+        Latency::of(captures.collect())
+    }
+
+    /// How many mutants got their verdict in this way.
+    pub fn decided(&self, how: How) -> usize {
+        self.tested.iter().filter(|one| one.how == how).count()
+    }
+
     /// Every mutant's own time added up: what they take one after another.
     pub fn sequential(&self) -> Duration {
         self.tested.iter().map(|one| one.timing.total).sum()
@@ -242,6 +286,7 @@ impl Report {
                 "cpus": config.cpus,
                 "memory": config.memory,
                 "concurrency": config.concurrency,
+                "engine": config.engine.name(),
                 "setup": config.setup,
                 "build": config.build,
                 "test": config.test,
@@ -264,13 +309,9 @@ impl Report {
                 "capture_ms": millis(self.prepared.capture),
             },
             "control": timing_json(&self.control),
-            "fork_latency": self.forks().map(|forks| json!({
-                "count": forks.count,
-                "p50_ms": millis(forks.p50),
-                "p95_ms": millis(forks.p95),
-                "max_ms": millis(forks.max),
-                "mean_ms": millis(forks.mean),
-            })),
+            "fork_latency": self.forks().as_ref().map(latency_json),
+            "activation_latency": self.activations().as_ref().map(latency_json),
+            "capture_latency": self.captures().as_ref().map(latency_json),
             "timing": {
                 "wall_ms": millis(self.wall),
                 "sequential_ms": millis(self.sequential()),
@@ -282,6 +323,16 @@ impl Report {
             "mutants": self.tested.iter().map(tested_json).collect::<Vec<_>>(),
         })
     }
+}
+
+fn latency_json(latency: &Latency) -> Value {
+    json!({
+        "count": latency.count,
+        "p50_ms": millis(latency.p50),
+        "p95_ms": millis(latency.p95),
+        "max_ms": millis(latency.max),
+        "mean_ms": millis(latency.mean),
+    })
 }
 
 fn mutant_json(mutant: &Mutant) -> Value {
@@ -315,6 +366,7 @@ fn tested_json(tested: &Tested) -> Value {
         _ => Value::Null,
     };
     value["killed_by"] = json!(tested.killed_by);
+    value["how"] = json!(tested.how.label());
     value["worker"] = json!(tested.worker);
     value["timing"] = timing_json(&tested.timing);
     value
@@ -323,7 +375,9 @@ fn tested_json(tested: &Tested) -> Value {
 fn timing_json(timing: &Timing) -> Value {
     json!({
         "started_ms": millis(timing.started),
+        "capture_ms": timing.capture.map(millis),
         "fork_ms": timing.fork.map(millis),
+        "active_ms": timing.active.map(millis),
         "build_ms": timing.build.map(millis),
         "test_ms": timing.test.map(millis),
         "cleanup_ms": millis(timing.cleanup),
@@ -360,8 +414,13 @@ pub(crate) fn percent(share: f64) -> String {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut row = |name: &str, value: String| writeln!(f, "  {name:<16}{value}");
+        let width = match self.config.engine {
+            Engine::Legacy => 16,
+            Engine::MidTest => 26,
+        };
+        let mut row = |name: &str, value: String| writeln!(f, "  {name:<width$}{value}");
         row("project", self.project.clone())?;
+        row("engine", self.config.engine.name().to_owned())?;
         row("concurrency", self.config.concurrency.to_string())?;
         row("mutants", self.tested.len().to_string())?;
         for outcome in &Outcome::ALL {
@@ -380,15 +439,26 @@ impl fmt::Display for Report {
                     )
                 }),
         )?;
-        if let Some(forks) = self.forks() {
+        if self.config.engine == Engine::MidTest {
+            for how in [How::Forked, How::Rebuilt, How::Trunk] {
+                row(&format!("  {}", how.label()), self.decided(how).to_string())?;
+            }
+        }
+        let latencies = [
+            ("capture latency", self.captures(), "capture"),
+            ("fork latency", self.forks(), "fork"),
+            ("mutant on after", self.activations(), "fork"),
+        ];
+        for (name, latency, one) in latencies {
+            let Some(latency) = latency else { continue };
             row(
-                "fork latency",
+                name,
                 format!(
                     "p50 {}, p95 {}, max {} ({})",
-                    human(forks.p50),
-                    human(forks.p95),
-                    human(forks.max),
-                    counted(forks.count, "fork"),
+                    human(latency.p50),
+                    human(latency.p95),
+                    human(latency.max),
+                    counted(latency.count, one),
                 ),
             )?;
         }
@@ -481,6 +551,7 @@ pub(crate) mod tests {
                 test: "test".to_owned(),
                 timeout: None,
                 concurrency: 2,
+                engine: Engine::Legacy,
             },
             started: SystemTime::UNIX_EPOCH + ms(1_798_300_000_000),
             timeout: ms(5_000),
@@ -498,9 +569,12 @@ pub(crate) mod tests {
                         Outcome::Killed => vec!["tests::adds".to_owned()],
                         _ => vec![],
                     },
+                    how: How::Rebuilt,
                     worker: index % 2,
                     timing: Timing {
                         started: ms(1_000 * (index as u64 / 2)),
+                        capture: None,
+                        active: None,
                         fork: (!matches!(outcome, Outcome::Error(_)))
                             .then(|| ms(100 * (index as u64 + 1))),
                         build: Some(ms(500)),

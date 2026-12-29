@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use clap::Args;
 use serde::Deserialize;
 
-use crate::runner::Config;
+use crate::runner::{Config, Engine};
 
 /// The file in a project's directory that has its settings.
 pub const FILE: &str = "mutfork.toml";
@@ -44,6 +44,9 @@ pub struct Settings {
     /// How many forks run at the same time [default: 4]
     #[arg(short = 'j', long, visible_alias = "jobs", value_name = "N")]
     pub concurrency: Option<NonZeroUsize>,
+    /// How the mutants are tried [default: legacy]
+    #[arg(long, value_enum)]
+    pub engine: Option<Engine>,
 }
 
 impl Settings {
@@ -73,6 +76,7 @@ impl Settings {
             test: self.test.or(other.test),
             timeout: self.timeout.or(other.timeout),
             concurrency: self.concurrency.or(other.concurrency),
+            engine: self.engine.or(other.engine),
         }
     }
 
@@ -91,6 +95,7 @@ impl Settings {
                 .timeout
                 .map(|seconds| Duration::from_secs(seconds.get())),
             concurrency: self.concurrency.map_or(4, NonZeroUsize::get),
+            engine: self.engine.unwrap_or_default(),
         }
     }
 }
@@ -111,6 +116,9 @@ mod tests {
         assert_eq!(config.concurrency, 8);
         assert_eq!(config.setup, "sh setup.sh");
         assert_eq!(config.test, "cargo test --offline");
+        assert_eq!(config.engine, Engine::Legacy);
+        let file: Settings = toml::from_str("engine = 'midtest'").unwrap();
+        assert_eq!(file.config("r1".to_owned()).engine, Engine::MidTest);
     }
 
     #[test]

@@ -26,6 +26,11 @@ pub struct Mutant {
 }
 
 impl Mutant {
+    /// Where in the file the change starts, in bytes from 0.
+    pub(crate) fn offset(&self) -> usize {
+        self.range.start
+    }
+
     /// The whole file as it was found.
     pub fn source(&self) -> &str {
         &self.source
@@ -189,7 +194,8 @@ impl<'ast> Visit<'ast> for Finder {
     }
 }
 
-fn swapped(op: &BinOp) -> Option<(&'static str, &'static str)> {
+/// The operator's text, and what a mutant has in its place.
+pub(crate) fn swapped(op: &BinOp) -> Option<(&'static str, &'static str)> {
     Some(match op {
         BinOp::Add(_) => ("+", "-"),
         BinOp::Sub(_) => ("-", "+"),

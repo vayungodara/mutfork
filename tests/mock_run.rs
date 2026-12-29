@@ -11,7 +11,7 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use mutfork::mock::{Call, Files, MockVirtax};
 use mutfork::report::{Outcome, Report};
-use mutfork::runner::{self, Config};
+use mutfork::runner::{self, Config, Engine};
 use mutfork::virtax::{ExecOutput, Exit, Kind, Virtax};
 
 const TARGET: &str = "/work/src/lib.rs";
@@ -31,6 +31,7 @@ fn config(concurrency: usize) -> Config {
         test: "test".to_owned(),
         timeout: None,
         concurrency,
+        engine: Engine::Legacy,
     }
 }
 

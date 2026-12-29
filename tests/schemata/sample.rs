@@ -1,0 +1,182 @@
+//! Operators in every kind of place, each of which writes down what it did.
+
+use std::cell::RefCell;
+use std::fmt::Debug;
+use std::ops::{Add, AddAssign, Not, Sub, SubAssign};
+use std::panic::catch_unwind;
+use std::sync::Mutex;
+
+const LIMIT: usize = 2 + 1;
+static FLAG: bool = !false;
+const fn doubled(n: usize) -> usize {
+    n * 2
+}
+
+/// Says that it was reached, and gives the value on.
+fn seen<T: Debug>(value: T) -> T {
+    println!("  seen {value:?}");
+    value
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+struct Meters(f64);
+
+impl Add for Meters {
+    type Output = Self;
+    fn add(self, other: Self) -> Self {
+        Self(seen(self.0) + seen(other.0))
+    }
+}
+
+impl Sub for Meters {
+    type Output = Self;
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+}
+
+/// Neither `Copy` nor cheap to make: it must be moved as an operator moves it.
+#[derive(Debug, PartialEq)]
+struct Bag(Vec<i32>);
+
+impl AddAssign<&Bag> for Bag {
+    fn add_assign(&mut self, other: &Self) {
+        self.0.extend(&other.0);
+    }
+}
+
+impl SubAssign<&Bag> for Bag {
+    fn sub_assign(&mut self, other: &Self) {
+        self.0.retain(|one| !other.0.contains(one));
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Mask(u8);
+
+impl Not for Mask {
+    type Output = Self;
+    fn not(self) -> Self {
+        Self(!self.0)
+    }
+}
+
+fn arithmetic(a: i64, b: i64) -> i64 {
+    // The product first, and the sum of three from the left.
+    seen(a) + seen(b) * 3 - (a - b) % 7 / 2 + -a
+}
+
+fn text(name: &str) -> String {
+    "to ".to_owned() + name + "!"
+}
+
+fn mixed(a: u8, b: usize) -> f32 {
+    let wide = a as usize + b;
+    (wide as f32 * 0.5).max(1.0) - 1 as f32
+}
+
+fn lazy(a: bool, b: bool, c: bool) -> bool {
+    seen(a) && seen(b) || !seen(c) && seen(true)
+}
+
+fn borrowed(values: &Mutex<Vec<i32>>, cell: &RefCell<i32>) -> bool {
+    // The lock is held until the whole condition is known, and not after.
+    if values.lock().unwrap().len() > 2 && *cell.borrow() < 9 {
+        *cell.borrow_mut() += 1;
+        values.lock().unwrap().push(7);
+        return values.lock().unwrap()[0] == 1;
+    }
+    false
+}
+
+fn chained(pair: Option<(i32, i32)>, more: bool) -> i32 {
+    if let Some((a, b)) = pair
+        && a < b
+        && more
+    {
+        a * b
+    } else {
+        0
+    }
+}
+
+fn places(mut grid: [[i32; doubled(2)]; LIMIT]) -> [[i32; 4]; 3] {
+    let mut next = 0;
+    let mut step = || {
+        next += 1;
+        next
+    };
+    grid[1][step()] += grid[0][step()] - 5;
+    grid[2][0] *= 3;
+    grid[2][1] /= -2;
+    grid[2][2] -= [1; 1 + 1].len() as i32;
+    grid
+}
+
+fn walk(limit: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    loop {
+        at += 1;
+        if at > 20 {
+            break;
+        }
+        if at % 2 == 0 {
+            continue;
+        }
+        found.push(match at {
+            n if n >= limit => n - limit,
+            n => n + n,
+        });
+    }
+    found
+}
+
+fn generic<T: PartialOrd + Copy + Debug>(a: T, b: T) -> T {
+    if seen(a) <= seen(b) { a } else { b }
+}
+
+fn question(text: &str) -> Result<i32, std::num::ParseIntError> {
+    Ok(text.parse::<i32>()? + "4".parse::<i32>()? * 2)
+}
+
+fn bags(mut a: Bag, b: Bag) -> (Bag, bool) {
+    a += &b;
+    let same = a != b;
+    (a, same)
+}
+
+fn shown<T: Debug>(name: &str, work: impl FnOnce() -> T + std::panic::UnwindSafe) {
+    println!("{name}");
+    match catch_unwind(work) {
+        Ok(value) => println!("  = {value:?}"),
+        Err(_) => println!("  panicked"),
+    }
+}
+
+fn main() {
+    std::panic::set_hook(Box::new(|_| {}));
+    shown("arithmetic", || (arithmetic(9, 4), arithmetic(-3, 8)));
+    shown("overflow", || mixed(255, usize::MAX - 254));
+    shown("mixed", || (mixed(3, 4), mixed(0, 1)));
+    shown("text", || text("you"));
+    for bits in 0..8 {
+        let bit = |n: u8| bits & (1 << n) != 0;
+        shown("lazy", || lazy(bit(0), bit(1), bit(2)));
+    }
+    shown("borrowed", || {
+        let (values, cell) = (Mutex::new(vec![1, 2, 3]), RefCell::new(8));
+        let first = borrowed(&values, &cell);
+        (first, borrowed(&values, &cell), values, cell)
+    });
+    shown("chained", || {
+        [Some((2, 3)), Some((3, 3)), None].map(|pair| chained(pair, FLAG))
+    });
+    shown("places", || places([[8, 7, 6, 5], [4, 3, 2, 1], [9, 8, 7, 6]]));
+    shown("walk", || walk(9));
+    shown("generic", || (generic("b", "a"), generic(1.5, f64::NAN)));
+    shown("question", || (question("3"), question("x")));
+    shown("bags", || bags(Bag(vec![1, 2]), Bag(vec![2])));
+    shown("meters", || Meters(1.0) + Meters(2.5) == Meters(3.5));
+    shown("mask", || !Mask(5));
+}

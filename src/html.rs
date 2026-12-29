@@ -4,7 +4,8 @@ use std::fmt::Write;
 use std::time::{Duration, SystemTime};
 
 use crate::mutate::Diff;
-use crate::report::{CONTEXT, Outcome, Report, Tested, counted, human, percent};
+use crate::report::{CONTEXT, How, Outcome, Report, Tested, counted, human, percent};
+use crate::runner::Engine;
 
 const STYLE: &str = include_str!("html/report.css");
 const SCRIPT: &str = include_str!("html/report.js");
@@ -38,9 +39,16 @@ pub fn page(report: &Report) -> String {
 fn header(report: &Report) -> String {
     let config = &report.config;
     let started = report.started.duration_since(SystemTime::UNIX_EPOCH);
+    let how = match config.engine {
+        Engine::Legacy => "each in its own live fork of one running VM",
+        Engine::MidTest => {
+            "in one build and one run of the tests, with a live fork of the VM wherever one \
+             first made a difference"
+        }
+    };
     format!(
-        "<header>\n<h1>{}</h1>\n<p>{} tested by <b>mutfork</b>, each in its own live fork of one \
-         running VM, {} at a time. <time data-unix=\"{}\"></time></p>\n</header>\n",
+        "<header>\n<h1>{}</h1>\n<p>{} tested by <b>mutfork</b>, {how}, {} at a time. \
+         <time data-unix=\"{}\"></time></p>\n</header>\n",
         esc(&report.project),
         counted(report.tested.len(), "mutant"),
         config.concurrency,
@@ -88,7 +96,7 @@ fn figures(report: &Report) -> String {
         &human(report.prepared_once()),
         &format!(
             "boot, setup and build, then reused by {}",
-            counted(report.tested.len(), "fork")
+            counted(report.tested.len() - report.decided(How::Trunk), "fork")
         ),
     );
     figure(
@@ -241,21 +249,26 @@ fn forks(report: &Report) -> String {
 fn timeline(report: &Report) -> String {
     let wall = report.wall.as_secs_f64().max(f64::MIN_POSITIVE);
     let lanes = report.tested.iter().map(|one| one.worker + 1).max();
-    let mut html = String::from(
+    let capture = match report.config.engine {
+        Engine::Legacy => "",
+        Engine::MidTest => "<li><i class=\"key capture\"></i> capture</li>",
+    };
+    let mut html = format!(
         "<section>\n<h2>Where the time went</h2>\n<p>Every row is one of the parallel workers, \
          and every block one mutant in its fork, over the seconds of the run.</p>\n\
-         <ul class=\"legend\"><li><i class=\"key fork\"></i> fork</li>\
+         <ul class=\"legend\">{capture}<li><i class=\"key fork\"></i> fork</li>\
          <li><i class=\"key build\"></i> build</li><li><i class=\"key test\"></i> tests</li>\
          <li><i class=\"key cleanup\"></i> removal</li></ul>\n<div class=\"lanes\">\n",
     );
     for lane in 0..lanes.unwrap_or_default() {
         html += "<div class=\"lane\">";
         for (number, one) in (1..).zip(&report.tested) {
-            if one.worker != lane {
+            if one.worker != lane || one.how == How::Trunk {
                 continue;
             }
             let timing = &one.timing;
             let steps = [
+                ("capture", timing.capture),
                 ("fork", timing.fork),
                 ("build", timing.build),
                 ("test", timing.test),
@@ -313,6 +326,7 @@ fn ticks(top: f64, step: f64) -> impl Iterator<Item = f64> {
 }
 
 fn table(report: &Report) -> String {
+    let mixed = report.config.engine == Engine::MidTest;
     let mut rows = String::new();
     for (number, one) in (1..).zip(&report.tested) {
         let (mutant, timing) = (&one.mutant, &one.timing);
@@ -332,6 +346,9 @@ fn table(report: &Report) -> String {
             mutant.column,
             change(one),
         );
+        if mixed {
+            rows += &format!("<td>{}</td>", one.how.label());
+        }
         let times = [timing.fork, timing.build, timing.test, Some(timing.total)];
         for time in times {
             rows += &match time {
@@ -345,19 +362,15 @@ fn table(report: &Report) -> String {
         }
         rows += "</tr>\n";
     }
-    let heads = [
-        "No.",
-        "Outcome",
-        "Place",
-        "Change",
-        "Caught by",
-        "Fork, ms",
-        "Build, ms",
-        "Tests, ms",
-        "All, ms",
-    ]
-    .map(|head| format!("<th scope=\"col\"><button type=\"button\">{head}</button></th>"))
-    .concat();
+    let mut heads = vec!["No.", "Outcome", "Place", "Change", "Caught by"];
+    if mixed {
+        heads.push("Decided by");
+    }
+    heads.extend(["Fork, ms", "Build, ms", "Tests, ms", "All, ms"]);
+    let heads: String = heads
+        .iter()
+        .map(|head| format!("<th scope=\"col\"><button type=\"button\">{head}</button></th>"))
+        .collect();
     format!(
         "<section>\n<h2>All mutants</h2>\n<div class=\"scroll\"><table class=\"results\">\n\
          <thead><tr>{heads}</tr></thead>\n<tbody>\n{rows}</tbody>\n</table></div>\n</section>\n"
@@ -446,6 +459,28 @@ mod tests {
         for remote in ["http://", "https://", "src=", "@import", "url("] {
             assert!(!page.contains(remote), "the page asks for {remote}");
         }
+    }
+
+    #[test]
+    fn a_run_with_forks_in_mid_test_says_how_each_mutant_was_decided() {
+        let mut report = sample();
+        assert!(!page(&report).contains("Decided by"));
+        report.config.engine = Engine::MidTest;
+        report.tested[0].how = How::Forked;
+        report.tested[0].timing.capture = Some(Duration::from_millis(50));
+        report.tested[1].how = How::Trunk;
+        let page = page(&report);
+        for part in [
+            "in one build and one run of the tests",
+            "boot, setup and build, then reused by 4 forks",
+            "Decided by",
+            "<td>mid-test fork</td>",
+            "<td>no difference</td>",
+            "\ncapture 50 ms",
+        ] {
+            assert!(page.contains(part), "no {part}");
+        }
+        assert!(!page.contains("Mutant 2, survived"), "it had no fork");
     }
 
     #[test]

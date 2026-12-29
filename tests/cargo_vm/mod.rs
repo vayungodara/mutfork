@@ -1,4 +1,8 @@
 //! What a VM does for the example projects, done by `cargo` on this computer.
+#![allow(
+    dead_code,
+    reason = "some tests with this module use only a part of it"
+)]
 
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -11,7 +15,7 @@ use mutfork::report::{Outcome, Report};
 use mutfork::virtax::{ExecOutput, Exit};
 
 /// Runs a command as a VM would, and kills it and all it started when it takes
-/// too long, which is what `vx machine exec --timeout` does. `database` is the
+/// too long, which is what Virtax does. `database` is the
 /// variable that says where the fork's own database is.
 pub fn exec(dir: &Path, command: &str, database: (&str, &str), seconds: u32) -> Result<ExecOutput> {
     let ran = Command::new("timeout")

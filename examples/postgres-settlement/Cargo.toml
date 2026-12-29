@@ -1,0 +1,15 @@
+[package]
+name = "postgres-settlement"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+# Beside the project's own code, so that mutfork leaves it as it is.
+pg = { path = "pg" }
+
+# Its own workspace, so it builds the same here and alone in a VM.
+[workspace]

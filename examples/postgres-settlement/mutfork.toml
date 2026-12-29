@@ -1,0 +1,11 @@
+# What `mutfork run` uses for this project. Options on the command line win.
+
+# Installs, starts and fills PostgreSQL in the source VM, once.
+setup = "sh setup.sh"
+
+# All of its mutants are first reached while three transactions are open. Forks
+# from there need this engine, and the guest service `mutfork` on the cluster.
+engine = "midtest"
+
+# Seconds. The tests take less than one.
+timeout = 20

@@ -8,16 +8,19 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
+use clap::ValueEnum;
+use serde::Deserialize;
 
+use crate::midtest;
 use crate::mutate::Mutant;
 use crate::project;
-use crate::report::{Outcome, Prepared, Report, Tested, Timing, human};
+use crate::report::{How, Outcome, Prepared, Report, Tested, Timing, human};
 use crate::virtax::{Boot, Exec, Exit, Fork, Kind, Resource, Virtax};
 
 /// Where the project is inside every machine.
 pub const WORKDIR: &str = "/work";
 /// How long the setup, the first build or one mutant's build may take.
-const BUILD_LIMIT: Duration = Duration::from_secs(30 * 60);
+pub(crate) const BUILD_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// The test timeout when none is given: this many times the unmutated run, and
 /// never less than the floor, because short runs vary most.
 const TIMEOUT_FACTOR: u32 = 5;
@@ -26,6 +29,32 @@ const TIMEOUT_FLOOR: Duration = Duration::from_secs(10);
 /// between two tries. A cluster that elects a leader is back within seconds.
 const SWEEPS: u32 = 5;
 const SWEEP_PAUSE: Duration = Duration::from_millis(500);
+
+/// How the mutants are tried. Both engines give every mutant the same verdict.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// Forks a prepared VM for each mutant, which is built and tested in it from
+    /// the start. Needs nothing of the cluster, and is what the other engine is
+    /// checked against.
+    #[default]
+    Legacy,
+    /// Builds all mutants at once, runs the tests once, and forks the VM in the
+    /// middle of a test wherever a mutant first makes a difference. Needs the
+    /// guest service `mutfork` on the cluster.
+    #[value(name = "midtest")]
+    MidTest,
+}
+
+impl Engine {
+    /// The engine's name, as the command line has it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::MidTest => "midtest",
+        }
+    }
+}
 
 /// What to run, and in which kind of machine.
 #[derive(Clone, Debug)]
@@ -44,6 +73,7 @@ pub struct Config {
     pub timeout: Option<Duration>,
     /// How many forks run at the same time.
     pub concurrency: usize,
+    pub engine: Engine,
 }
 
 /// Tests every mutant of the project, and removes all it made on the cluster.
@@ -65,7 +95,10 @@ pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
     eprintln!("run {}: {} mutants", config.run, mutants.len());
 
     let made = Made::by(vx, &config.run);
-    let measured = measure(vx, config, &name, &archive, &mutants);
+    let measured = match config.engine {
+        Engine::Legacy => measure(vx, config, &archive, &mutants),
+        Engine::MidTest => midtest::measure(vx, config, root, &files, &archive, &mutants),
+    };
     // Whatever failed may have made something all the same, and be late with it.
     let calm = measured.as_ref().is_ok_and(|report| report.errors() == 0);
     let leaked = made.remove(if calm { Looks::Once } else { Looks::Twice });
@@ -82,6 +115,7 @@ pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
         );
     }
     let mut report = measured?;
+    report.project = name.into_owned();
     report.leaked = leaked;
     Ok(report)
 }
@@ -123,20 +157,24 @@ impl Drop for Made<'_> {
     }
 }
 
-fn measure(
-    vx: &dyn Virtax,
-    config: &Config,
-    project: &str,
-    archive: &[u8],
-    mutants: &[Mutant],
-) -> Result<Report> {
+fn measure(vx: &dyn Virtax, config: &Config, archive: &[u8], mutants: &[Mutant]) -> Result<Report> {
     let started = SystemTime::now();
-    let (template, prepared) = prepare(vx, config, archive)?;
+    let source = Source::boot(vx, config, archive, None)?;
+    eprintln!("build: {}", config.build);
+    let build = source.once("build", &config.build)?;
+    let capturing = Instant::now();
+    let template = source.capture(config)?;
+    let prepared = Prepared {
+        boot: source.boot,
+        setup: source.setup,
+        build,
+        capture: capturing.elapsed(),
+    };
     let (control, timeout) = template.control(&mutants[0])?;
     let first = Instant::now();
     let tested = template.test_all(mutants, timeout);
     Ok(Report {
-        project: project.to_owned(),
+        project: String::new(),
         config: config.clone(),
         started,
         timeout,
@@ -216,93 +254,127 @@ fn remove_named(vx: &dyn Virtax, wanted: impl Fn(&str) -> bool) -> Result<Vec<Re
     Ok(removed)
 }
 
-fn resource_name(run: &str, role: &str) -> String {
+pub(crate) fn resource_name(run: &str, role: &str) -> String {
     format!("mutfork-{run}-{role}")
 }
 
-/// A captured VM with the project built in it, ready to be forked.
-struct Template<'a> {
-    vx: &'a dyn Virtax,
-    config: &'a Config,
+/// The VM that every other one of a run comes from.
+pub(crate) struct Source<'a> {
+    pub vx: &'a dyn Virtax,
+    pub machine: String,
     network: String,
-    point: String,
-    disk: String,
+    pub boot: Duration,
+    pub setup: Duration,
 }
 
-/// Boots the source VM, builds the project in it and captures it.
-fn prepare<'a>(
-    vx: &'a dyn Virtax,
-    config: &'a Config,
-    archive: &[u8],
-) -> Result<(Template<'a>, Prepared)> {
-    let name = |role| resource_name(&config.run, role);
-    let started = Instant::now();
-    let network = vx.create_network(&name("net"))?;
-    eprintln!("fetching {}", config.image);
-    let boot = vx.create_disk_from_image(&name("boot"), &config.image)?;
-    eprintln!("booting the source VM");
-    let source = vx.create_machine(&Boot {
-        name: &name("source"),
-        disk: &boot,
-        network: &network,
-        cpus: config.cpus,
-        memory: &config.memory,
-        service: None,
-    })?;
-    vx.unpack(&source, archive, WORKDIR)?;
-    let boot = started.elapsed();
-    let once = |step, command| {
-        eprintln!("{step}: {command}");
+impl<'a> Source<'a> {
+    /// Boots it, puts the project in it and sets it up.
+    pub fn boot(
+        vx: &'a dyn Virtax,
+        config: &Config,
+        archive: &[u8],
+        service: Option<&str>,
+    ) -> Result<Self> {
+        let name = |role| resource_name(&config.run, role);
         let started = Instant::now();
-        let ran = vx.exec(&Exec {
-            machine: &source,
+        let network = vx.create_network(&name("net"))?;
+        eprintln!("fetching {}", config.image);
+        let boot = vx.create_disk_from_image(&name("boot"), &config.image)?;
+        eprintln!("booting the source VM");
+        let machine = vx.create_machine(&Boot {
+            name: &name("source"),
+            disk: &boot,
+            network: &network,
+            cpus: config.cpus,
+            memory: &config.memory,
+            service,
+        })?;
+        vx.unpack(&machine, archive, WORKDIR)?;
+        let mut source = Self {
+            vx,
+            machine,
+            network,
+            boot: started.elapsed(),
+            setup: Duration::ZERO,
+        };
+        eprintln!("setup: {}", config.setup);
+        source.setup = source.once("setup", &config.setup)?;
+        Ok(source)
+    }
+
+    /// Runs a command of the project in it. What it said is an `Err` when it failed.
+    pub fn exec(&self, command: &str) -> Result<Result<String, String>> {
+        let ran = self.vx.exec(&Exec {
+            machine: &self.machine,
             cwd: WORKDIR,
             command,
             timeout: BUILD_LIMIT,
         })?;
-        if ran.exit != Exit::Code(0) {
-            bail!(
-                "the {step} failed in the source VM ({:?}):\n{}",
-                ran.exit,
-                tail(&ran.output)
-            );
+        Ok(match ran.exit {
+            Exit::Code(0) => Ok(ran.output),
+            Exit::Code(_) => Err(ran.output),
+            Exit::TimedOut => bail!("`{command}` did not end in {} s", BUILD_LIMIT.as_secs()),
+        })
+    }
+
+    /// Runs one step that has to work, and gives how long it took.
+    fn once(&self, step: &str, command: &str) -> Result<Duration> {
+        let started = Instant::now();
+        if let Err(output) = self.exec(command)? {
+            bail!("the {step} failed in the source VM:\n{}", tail(&output));
         }
         Ok(started.elapsed())
-    };
-    let setup = once("setup", &config.setup)?;
-    let build = once("build", &config.build)?;
-    let started = Instant::now();
-    let point = vx.capture(&name("point"), &source)?;
-    let prepared = Prepared {
-        boot,
-        setup,
-        build,
-        capture: started.elapsed(),
-    };
-    eprintln!("captured the live VM in {}", human(prepared.capture));
-    let disk = vx.point_boot_disk(&point)?;
-    let template = Template {
-        vx,
-        config,
-        network,
-        point,
-        disk,
-    };
-    Ok((template, prepared))
+    }
+
+    /// Captures it as it is now. It runs on.
+    pub fn capture<'b>(&self, config: &'b Config) -> Result<Template<'b>>
+    where
+        'a: 'b,
+    {
+        let started = Instant::now();
+        let name = resource_name(&config.run, "point");
+        let point = self.vx.capture(&name, &self.machine)?;
+        eprintln!("captured the live VM in {}", human(started.elapsed()));
+        Ok(Template {
+            vx: self.vx,
+            config,
+            network: self.network.clone(),
+            disk: self.vx.point_boot_disk(&point)?,
+            point,
+            restore: Vec::new(),
+        })
+    }
+}
+
+/// A captured VM with the project built in it, ready to be forked.
+pub(crate) struct Template<'a> {
+    pub vx: &'a dyn Virtax,
+    pub config: &'a Config,
+    pub network: String,
+    point: String,
+    disk: String,
+    /// Files that are not the project's own in the VM, and what the project has.
+    pub restore: Vec<(String, String)>,
 }
 
 /// One fork, its disk and whatever else has its name. All of it is removed when
 /// this goes, however that comes about.
-struct Lease<'a> {
+pub(crate) struct Lease<'a> {
     vx: &'a dyn Virtax,
     name: String,
     machine: Option<String>,
+    /// The point it was made from, when that was taken for it alone.
+    point: Option<String>,
 }
 
 impl<'a> Lease<'a> {
-    fn new(vx: &'a dyn Virtax, name: String) -> Self {
-        let machine = None;
-        Self { vx, name, machine }
+    pub fn new(vx: &'a dyn Virtax, name: String) -> Self {
+        Self {
+            vx,
+            name,
+            machine: None,
+            point: None,
+        }
     }
 
     /// Starts a machine from a point, on a copy of the point's disk, and gives its id.
@@ -316,19 +388,44 @@ impl<'a> Lease<'a> {
         })?;
         Ok(self.machine.insert(machine).clone())
     }
+
+    /// Captures a running machine for this fork alone.
+    pub fn capture(&mut self, machine: &str) -> Result<()> {
+        self.point = Some(self.vx.capture(&self.name, machine)?);
+        Ok(())
+    }
+
+    /// Starts a machine from the point just captured, and gives its id.
+    pub fn fork_captured(&mut self, network: &str) -> Result<String> {
+        let point = self.point.clone().context("nothing was captured")?;
+        let disk = self.vx.point_boot_disk(&point)?;
+        self.fork(&point, &disk, network)
+    }
+
+    /// Removes it all, and notes how long that and everything since `started` took.
+    pub fn end(self, timing: &mut Timing, started: Instant) {
+        let removing = Instant::now();
+        drop(self);
+        timing.cleanup = removing.elapsed();
+        timing.total = started.elapsed();
+    }
 }
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        let removed = match &self.machine {
+        let mut removed = match &self.machine {
             Some(machine) => self
                 .vx
                 .remove(Kind::Machine, machine)
                 .map_err(anyhow::Error::from),
-            // The disk may be there, and even the machine: a call that failed
-            // or took too long may have made it all the same.
+            // The disk may be there, and even the machine or the point: a call
+            // that failed or took too long may have made it all the same.
             None => remove_named(self.vx, |found| found == self.name).map(drop),
         };
+        if let (Some(_), Some(point)) = (&self.machine, &self.point) {
+            let point = self.vx.remove(Kind::Point, point);
+            removed = removed.and(point.map_err(anyhow::Error::from));
+        }
         if let Err(error) = removed {
             let name = &self.name;
             eprintln!("warning: {name} is still there, and is tried again at the end: {error:#}");
@@ -337,42 +434,92 @@ impl Drop for Lease<'_> {
 }
 
 /// Does the work, and makes a panic in it a failure of this work alone.
-fn caught<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn caught<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     panic::catch_unwind(AssertUnwindSafe(work))
         .unwrap_or_else(|panic| Err(anyhow!("mutfork panicked: {}", said(&*panic))))
 }
 
 /// What the tests said about one fork.
-struct Judged {
-    outcome: Outcome,
-    output: String,
+pub(crate) struct Judged {
+    pub outcome: Outcome,
+    pub output: String,
+}
+
+/// Makes a report's line of what one fork said of a mutant, and prints it.
+pub(crate) fn tested(
+    number: usize,
+    mutant: &Mutant,
+    worker: usize,
+    how: How,
+    timing: Timing,
+    judged: Result<Judged>,
+) -> Tested {
+    let (outcome, killed_by) = match judged {
+        Ok(Judged { outcome, output }) => {
+            let killed_by = match outcome {
+                Outcome::Killed => failed_tests(&output),
+                _ => Vec::new(),
+            };
+            (outcome, killed_by)
+        }
+        Err(error) => (Outcome::Error(format!("{error:#}")), Vec::new()),
+    };
+    let note = match &outcome {
+        Outcome::Error(why) => why.clone(),
+        _ if how == How::Trunk => "(it never made a difference)".to_owned(),
+        _ => format!("({})", steps(&timing)),
+    };
+    // One call, so that lines of forks that end together stay whole.
+    let role = format!("m{number}");
+    println!("{role:>4}  {:<8}  {mutant}  {note}", outcome.label());
+    Tested {
+        mutant: mutant.clone(),
+        outcome,
+        killed_by,
+        how,
+        worker,
+        timing,
+    }
+}
+
+/// The timeout for the mutants, from a run without one. Without that run a fork
+/// in which the tests cannot pass at all would look like a perfect score.
+pub(crate) fn baseline(
+    config: &Config,
+    timing: Timing,
+    judged: Result<Judged>,
+) -> Result<(Timing, Duration)> {
+    let judged = judged.context("the fork without a mutation failed")?;
+    if judged.outcome != Outcome::Survived {
+        bail!(
+            "the tests do not pass without a mutation ({}):\n{}",
+            judged.outcome.label(),
+            tail(&judged.output)
+        );
+    }
+    let timeout = config
+        .timeout
+        .unwrap_or_else(|| TIMEOUT_FLOOR.max(timing.test.unwrap_or_default() * TIMEOUT_FACTOR));
+    eprintln!(
+        "tests pass without a mutation ({}); timeout {} s",
+        steps(&timing),
+        timeout.as_secs()
+    );
+    Ok((timing, timeout))
 }
 
 impl Template<'_> {
     /// Tests the project unmutated in a fork of its own, and gives the timeout
-    /// for the mutants. Without this a fork in which the tests cannot pass at
-    /// all would look like a perfect score.
+    /// for the mutants.
     fn control(&self, any: &Mutant) -> Result<(Timing, Duration)> {
         let limit = self.config.timeout.unwrap_or(BUILD_LIMIT);
         let (timing, judged) = self.trial("control", &any.file, any.source(), limit);
-        let judged = judged.context("the fork without a mutation failed")?;
-        if judged.outcome != Outcome::Survived {
-            bail!(
-                "the tests do not pass without a mutation ({}):\n{}",
-                judged.outcome.label(),
-                tail(&judged.output)
-            );
-        }
-        let timeout = self
-            .config
-            .timeout
-            .unwrap_or_else(|| TIMEOUT_FLOOR.max(timing.test.unwrap_or_default() * TIMEOUT_FACTOR));
-        eprintln!(
-            "tests pass without a mutation ({}); timeout {} s",
-            steps(&timing),
-            timeout.as_secs()
-        );
-        Ok((timing, timeout))
+        baseline(self.config, timing, judged)
+    }
+
+    /// Starts a fork of it for this lease, and gives its id.
+    pub fn fork(&self, lease: &mut Lease) -> Result<String> {
+        lease.fork(&self.point, &self.disk, &self.network)
     }
 
     /// Tests the mutants, as many at a time as the configuration says.
@@ -388,9 +535,12 @@ impl Template<'_> {
                     return tested;
                 };
                 let started = first.elapsed();
-                let mut one = self.test(index, mutant, timeout);
-                one.worker = worker;
-                one.timing.started = started;
+                let role = format!("m{}", index + 1);
+                let (mut timing, judged) =
+                    self.trial(&role, &mutant.file, &mutant.mutated(), timeout);
+                timing.started = started;
+                let how = How::Rebuilt;
+                let one = self::tested(index + 1, mutant, worker, how, timing, judged);
                 tested.push((index, one));
             }
         };
@@ -407,37 +557,9 @@ impl Template<'_> {
         tested.into_iter().map(|(_, tested)| tested).collect()
     }
 
-    fn test(&self, index: usize, mutant: &Mutant, timeout: Duration) -> Tested {
-        let role = format!("m{}", index + 1);
-        let (timing, judged) = self.trial(&role, &mutant.file, &mutant.mutated(), timeout);
-        let (outcome, killed_by) = match judged {
-            Ok(Judged { outcome, output }) => {
-                let killed_by = match outcome {
-                    Outcome::Killed => failed_tests(&output),
-                    _ => Vec::new(),
-                };
-                (outcome, killed_by)
-            }
-            Err(error) => (Outcome::Error(format!("{error:#}")), Vec::new()),
-        };
-        let note = match &outcome {
-            Outcome::Error(why) => why.clone(),
-            _ => format!("({})", steps(&timing)),
-        };
-        // One call, so that lines of forks that end together stay whole.
-        println!("{role:>4}  {:<8}  {mutant}  {note}", outcome.label());
-        Tested {
-            mutant: mutant.clone(),
-            outcome,
-            killed_by,
-            worker: 0,
-            timing,
-        }
-    }
-
     /// Forks the VM, puts `text` in `file`, builds, tests, and removes the fork,
     /// whatever happened before: a failure, a timeout or a panic.
-    fn trial(
+    pub fn trial(
         &self,
         role: &str,
         file: &str,
@@ -448,14 +570,11 @@ impl Template<'_> {
         let started = Instant::now();
         let mut lease = Lease::new(self.vx, resource_name(&self.config.run, role));
         let judged = caught(|| {
-            let machine = lease.fork(&self.point, &self.disk, &self.network)?;
+            let machine = self.fork(&mut lease)?;
             timing.fork = Some(started.elapsed());
             self.judge(&machine, file, text, timeout, &mut timing)
         });
-        let removing = Instant::now();
-        drop(lease);
-        timing.cleanup = removing.elapsed();
-        timing.total = started.elapsed();
+        lease.end(&mut timing, started);
         (timing, judged)
     }
 
@@ -477,8 +596,17 @@ impl Template<'_> {
             })
         };
         let started = Instant::now();
-        let path = format!("{WORKDIR}/{file}");
-        self.vx.write_file(machine, &path, text.as_bytes())?;
+        // Written now, and so newer than the last build, whatever it was of.
+        let changed = (file, text);
+        let restore = self
+            .restore
+            .iter()
+            .map(|(file, text)| (&**file, &**text))
+            .filter(|(restored, _)| *restored != file);
+        for (file, text) in restore.chain([changed]) {
+            let path = format!("{WORKDIR}/{file}");
+            self.vx.write_file(machine, &path, text.as_bytes())?;
+        }
         let built = exec(&self.config.build, BUILD_LIMIT)?;
         timing.build = Some(started.elapsed());
         match built.exit {
@@ -508,6 +636,7 @@ impl Template<'_> {
 /// The steps a fork went through and how long each took, in one line.
 fn steps(timing: &Timing) -> String {
     let steps = [
+        ("capture", timing.capture),
         ("fork", timing.fork),
         ("build", timing.build),
         ("tests", timing.test),
@@ -536,7 +665,7 @@ fn said(panic: &(dyn Any + Send)) -> &str {
 }
 
 /// The last lines of what a command said, which is where it says what went wrong.
-fn tail(output: &str) -> String {
+pub(crate) fn tail(output: &str) -> String {
     let lines: Vec<&str> = output.trim_end().lines().collect();
     lines[lines.len().saturating_sub(40)..].join("\n")
 }

@@ -4,6 +4,7 @@
 
 mod cargo_vm;
 mod fake_redis;
+mod replay;
 
 use std::fs;
 use std::path::Path;
@@ -12,10 +13,11 @@ use std::process::Command;
 use cargo_vm::{checkout, exec, scratch, shown};
 use fake_redis::Store;
 use mutfork::mock::MockVirtax;
-use mutfork::report::Outcome;
-use mutfork::runner;
+use mutfork::report::{How, Outcome, Report};
+use mutfork::runner::{self, Engine};
 use mutfork::settings::Settings;
-use mutfork::virtax::{ExecOutput, Exit};
+use mutfork::virtax::{ExecOutput, Exit, Virtax};
+use replay::{Database, Replay};
 
 const CANARY: &str = "state_bleed_canary";
 /// The variable that says where the ledger's Redis is.
@@ -35,33 +37,47 @@ fn seeded() -> Store {
     Store::filled(&String::from_utf8(seed).expect("commands are text"))
 }
 
-#[test]
-fn every_mutant_ends_as_the_example_means_it_to() {
-    let root = scratch("ledger-mutants");
-    let vx = {
-        let (root, seeded) = (root.clone(), seeded());
-        MockVirtax::new(move |files, command| {
-            match command {
-                // It would install a real Redis on this computer.
-                "sh setup.sh" => Ok(ExecOutput {
-                    exit: Exit::Code(0),
-                    output: String::new(),
-                }),
-                "cargo test --offline" => {
-                    let redis = fake_redis::serve(seeded.clone());
-                    exec(&checkout(&root, files)?, command, (REDIS, &redis), 5)
-                }
-                _ => exec(&checkout(&root, files)?, command, (REDIS, "nowhere"), 60),
+/// A cluster whose machines build and test the ledger under this directory.
+fn cluster(root: &Path) -> MockVirtax {
+    let (root, seeded) = (root.to_owned(), seeded());
+    MockVirtax::new(move |files, command| {
+        match command {
+            // It would install a real Redis on this computer.
+            "sh setup.sh" => Ok(ExecOutput {
+                exit: Exit::Code(0),
+                output: String::new(),
+            }),
+            "cargo test --offline" => {
+                let redis = fake_redis::serve(seeded.clone());
+                exec(&checkout(&root, files)?, command, (REDIS, &redis), 5)
             }
-        })
-    };
-    let settings = Settings::load(ledger()).expect("mutfork.toml is right");
-    let config = settings.config("r1".to_owned());
-    assert_eq!(config.setup, "sh setup.sh");
-    let report = runner::run(&vx, ledger(), &config).expect("the run finishes");
+            _ => exec(&checkout(&root, files)?, command, (REDIS, "nowhere"), 60),
+        }
+    })
+}
 
+/// The same with the agent in every machine, and the tests of a fork going on
+/// from the middle.
+fn cluster_with_agent(root: &Path) -> Replay {
+    let seeded = seeded();
+    Replay::new(cluster(root), REDIS, move || Database {
+        address: fake_redis::serve(seeded.clone()),
+        kept: Box::new(()),
+    })
+}
+
+fn run(vx: &dyn Virtax, engine: Engine) -> Report {
+    let settings = Settings::load(ledger()).expect("mutfork.toml is right");
+    let mut config = settings.config("r1".to_owned());
+    assert_eq!(config.setup, "sh setup.sh");
+    config.engine = engine;
+    runner::run(vx, ledger(), &config).expect("the run finishes")
+}
+
+/// Both engines have to come to this, one mutant at a time.
+fn assert_as_meant(report: &Report) {
     assert_eq!(
-        shown(&report, &Outcome::Survived),
+        shown(report, &Outcome::Survived),
         [
             "src/lib.rs:81:19 replace `<=` with `<`",
             "src/lib.rs:89:22 replace `<` with `<=`",
@@ -69,11 +85,11 @@ fn every_mutant_ends_as_the_example_means_it_to() {
         ]
     );
     assert_eq!(
-        shown(&report, &Outcome::TimedOut),
+        shown(report, &Outcome::TimedOut),
         ["src/lib.rs:108:60 replace `>` with `>=`"]
     );
     assert_eq!(
-        shown(&report, &Outcome::Unviable),
+        shown(report, &Outcome::Unviable),
         ["src/lib.rs:35:31 replace `+` with `-`"]
     );
     assert_eq!(report.count(&Outcome::Killed), 10);
@@ -85,6 +101,29 @@ fn every_mutant_ends_as_the_example_means_it_to() {
         assert!(!tested.killed_by.iter().any(|name| name == CANARY));
     }
     assert!(report.is_clean());
+}
+
+#[test]
+fn every_mutant_ends_as_the_example_means_it_to() {
+    let root = scratch("ledger-mutants");
+    let report = run(&cluster(&root), Engine::Legacy);
+    assert_as_meant(&report);
+    assert_eq!(report.decided(How::Rebuilt), 15);
+    fs::remove_dir_all(root).expect("the builds are removed");
+}
+
+#[test]
+fn forks_in_mid_test_come_to_the_same_verdicts() {
+    let root = scratch("ledger-midtest");
+    let vx = cluster_with_agent(&root);
+    let report = run(&vx, Engine::MidTest);
+    assert_as_meant(&report);
+    // Only what does not build cannot be in the one build with all the others.
+    assert_eq!(report.decided(How::Rebuilt), 1, "{report}");
+    let forked = report.tested.iter().filter(|one| one.how == How::Forked);
+    for one in forked {
+        assert!(one.timing.active.is_some() && one.timing.build.is_none());
+    }
     fs::remove_dir_all(root).expect("the builds are removed");
 }
 

@@ -9,6 +9,7 @@ mod cargo_vm;
 #[expect(dead_code, reason = "a test here needs only some of it")]
 #[path = "../examples/postgres-orders/src/pg.rs"]
 mod pg;
+mod replay;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,11 +18,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cargo_vm::{checkout, exec, scratch, shown};
 use mutfork::mock::MockVirtax;
-use mutfork::report::Outcome;
-use mutfork::runner;
+use mutfork::report::{How, Outcome, Report};
+use mutfork::runner::{self, Engine};
 use mutfork::settings::Settings;
-use mutfork::virtax::{ExecOutput, Exit};
+use mutfork::virtax::{ExecOutput, Exit, Virtax};
 use pg::Pg;
+use replay::{Database, Replay};
 
 const CANARY: &str = "state_bleed_canary";
 const SERVER: &str = "127.0.0.1:54320";
@@ -92,33 +94,48 @@ fn it_builds_without_a_single_crate_to_fetch() {
     fs::remove_dir_all(dir).expect("the build is removed");
 }
 
-#[test]
-#[ignore = "needs PostgreSQL, filled by examples/postgres-orders/setup.sh"]
-fn every_mutant_ends_as_the_example_means_it_to() {
-    let root = scratch("orders-mutants");
-    let vx = {
-        let root = root.clone();
-        MockVirtax::new(move |files, command| match command {
-            // It has been run before this test.
-            "sh setup.sh" => Ok(ExecOutput {
-                exit: Exit::Code(0),
-                output: String::new(),
-            }),
-            "cargo test --offline" => {
-                let copy = DatabaseCopy::new();
-                let database = (DATABASE, &*copy.address());
-                exec(&checkout(&root, files)?, command, database, 20)
-            }
-            _ => exec(&checkout(&root, files)?, command, (DATABASE, "nowhere"), 60),
-        })
-    };
-    let settings = Settings::load(orders()).expect("mutfork.toml is right");
-    let config = settings.config("r1".to_owned());
-    assert_eq!(config.setup, "sh setup.sh");
-    let report = runner::run(&vx, orders(), &config).expect("the run finishes");
+/// A cluster whose machines build and test the shop under this directory.
+fn cluster(root: &Path) -> MockVirtax {
+    let root = root.to_owned();
+    MockVirtax::new(move |files, command| match command {
+        // It has been run before this test.
+        "sh setup.sh" => Ok(ExecOutput {
+            exit: Exit::Code(0),
+            output: String::new(),
+        }),
+        "cargo test --offline" => {
+            let copy = DatabaseCopy::new();
+            let database = (DATABASE, &*copy.address());
+            exec(&checkout(&root, files)?, command, database, 20)
+        }
+        _ => exec(&checkout(&root, files)?, command, (DATABASE, "nowhere"), 60),
+    })
+}
 
+/// The same with the agent in every machine, and the tests of a fork going on
+/// from the middle.
+fn cluster_with_agent(root: &Path) -> Replay {
+    Replay::new(cluster(root), DATABASE, || {
+        let copy = DatabaseCopy::new();
+        Database {
+            address: copy.address(),
+            kept: Box::new(copy),
+        }
+    })
+}
+
+fn run(vx: &dyn Virtax, engine: Engine) -> Report {
+    let settings = Settings::load(orders()).expect("mutfork.toml is right");
+    let mut config = settings.config("r1".to_owned());
+    assert_eq!(config.setup, "sh setup.sh");
+    config.engine = engine;
+    runner::run(vx, orders(), &config).expect("the run finishes")
+}
+
+/// Both engines have to come to this, one mutant at a time.
+fn assert_as_meant(report: &Report) {
     assert_eq!(
-        shown(&report, &Outcome::Survived),
+        shown(report, &Outcome::Survived),
         [
             "src/lib.rs:49:14 replace `>=` with `>`",
             "src/lib.rs:55:17 replace `>=` with `>`",
@@ -134,6 +151,23 @@ fn every_mutant_ends_as_the_example_means_it_to() {
         assert!(!tested.killed_by.iter().any(|name| name == CANARY));
     }
     assert!(report.is_clean());
+}
+
+#[test]
+#[ignore = "needs PostgreSQL, filled by examples/postgres-orders/setup.sh"]
+fn every_mutant_ends_as_the_example_means_it_to() {
+    let root = scratch("orders-mutants");
+    assert_as_meant(&run(&cluster(&root), Engine::Legacy));
+    fs::remove_dir_all(root).expect("the builds are removed");
+}
+
+#[test]
+#[ignore = "needs PostgreSQL, filled by examples/postgres-orders/setup.sh"]
+fn forks_in_mid_test_come_to_the_same_verdicts() {
+    let root = scratch("orders-midtest");
+    let report = run(&cluster_with_agent(&root), Engine::MidTest);
+    assert_as_meant(&report);
+    assert_eq!(report.decided(How::Rebuilt), 0, "{report}");
     fs::remove_dir_all(root).expect("the builds are removed");
 }
 
