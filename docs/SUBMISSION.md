@@ -4,17 +4,21 @@
 
 **Name:** mutfork
 
-**One line:** Mutation testing for Rust where every mutant runs in its own live fork of one Virtax VM, with the database already running and full.
+**One line:** Mutation testing for Rust that forks a running test in the middle, with the whole VM and its database, for every mutant.
 
 **Description:**
 
-Mutation testing breaks your code on purpose and checks that your tests notice. If the tests write to a real database, every single change needs a clean one. You can give each change its own copy, and with a small database that's quick. But the tests still start from zero every time, and a copy of a database doesn't have what's in memory, like an open transaction.
+Mutation testing breaks your code on purpose and checks that your tests notice. The slow part is that every change needs its own build and its own run of the tests from the start. If the tests write to a real database, every change needs a clean one too.
 
-mutfork sets everything up once. It boots one Virtax VM, starts the database in it, fills it, builds the project and captures the VM while it's running. Then every mutant gets its own fork from that point. The database is the same process, still running and still full, so there's nothing to reset. When a mutant is done its VM and disk are removed.
+mutfork puts all the changes in one build, switched off, and runs the tests once in a Virtax VM. When a test gets to a line where a change would matter, the test stands still there and the running VM is captured. The test goes on as it was. A fork of the VM wakes up on that exact spot with the change switched on. It still has the threads and the open database transactions the test had, because nothing was started again.
 
-There's a second engine that forks later, in the middle of a test. It builds every mutant into one binary, all of them switched off, and runs the tests once. When a test gets to a line where a mutant would change something, the test stands still there, the VM is captured, and a fork carries on from that exact spot with the mutant switched on. It still has the threads and the open database transactions the test had. The settlement example forks with three transactions open, and PostgreSQL won't copy a database while someone is using it.
+The settlement example forks with three PostgreSQL transactions open. PostgreSQL won't copy a database while someone is using it, so a copy can't get you there. The forks print their threads, their database sessions and when their transactions began. In 9 of the 11 forks it's exactly what the original prints. In the other two the change itself made PostgreSQL abort a transaction.
 
-The first engine ran live on two real databases on 26 and 27 December, on Virtax 0.1.21 and one 8 vCPU server. That was the code from back then, which still ran the `vx` command. It uses the Rust SDK now.
+I also ran it on code that isn't mine. crates.io has a job queue that retries failed jobs, and its readme promises exponential backoff. mutfork changed one `*` to a `/`, so every failure halves the wait where it should double it, and all of the crate's tests still pass. The code itself is right, there's just no test that would tell you if it broke. 3 of the 11 changes got through like that.
+
+There's also a simpler engine that forks before the build, one fork and one build for each change. It's how I check the other one, because both have to come to the same verdicts.
+
+That simpler engine ran live on two real databases on 26 and 27 December, on Virtax 0.1.21 and one 8 vCPU server. That was the code from back then, which still ran the `vx` command. It uses the Rust SDK now.
 
 | At `-j 4` | Redis ledger | PostgreSQL orders |
 | - | -: | -: |
@@ -34,7 +38,7 @@ The PostgreSQL tests are the rough ones. Eight buyers race for the last three it
 
 Redis at `-j 8` was slower than at `-j 4`, 22.8 s, because eight Rust builds don't fit on 8 vCPUs. PostgreSQL wasn't run at `-j 8`. Every setting ran once.
 
-There's also a comparison of the two engines with plain database copies, on the settlement example with 12 mutants. It's five runs of each, four mutants at a time. The times are for the mutants only. Getting ready took about a minute before that, 77 s for the copies and 55 s for the other two. It ran in nested VMs on a shared desktop, so only compare these times with each other. The slow start isn't a real one, it's a 30 s sleep put in front of the tests:
+I compared both engines with plain database copies too, on the settlement example with 12 mutants. It's five runs of each, four mutants at a time. The times are for the mutants only. Getting ready took about a minute before that, 77 s for the copies and 55 s for the other two. It ran in nested VMs on a shared desktop, so only compare these times with each other. The slow start isn't a real one, it's a 30 s sleep put in front of the tests:
 
 | Median of five runs | Tests as they are | With a 30 s sleep in front |
 | - | -: | -: |

@@ -1,22 +1,161 @@
 # mutfork
 
-mutfork tests every mutant of a Rust project in its own live fork of one running [Virtax](https://docs.virtax.dev) VM, so tests that need a filled database find it already running, with no teardown, no reseeding and nothing written by another mutant.
+Mutation testing for Rust, built on [Virtax](https://docs.virtax.dev). It changes your code in small ways and checks that your tests notice.
 
-Mutation testing changes your code in small ways and checks that your tests notice. It runs the whole suite once per change, so a suite that writes to a real Redis or Postgres needs a clean database every time. mutfork prepares one VM, captures it with its memory, and forks it for each mutant.
+mutfork runs the tests once, in a VM together with their database. Where a change would first matter, it captures the running VM and forks it, and the fork goes on **from the middle of that test** with the change switched on. It is the same process with the same threads, the same connections and the same open database transactions. Nothing is compiled, filled or run again to get there.
 
-With `--engine midtest` it forks later: in the middle of a running test, at the instant the test first reaches the changed code. The fork goes on from there as the mutant, with the same threads, the same connections and the same open database transactions. See [Two engines](#two-engines).
-
-**A plain copy of the database is faster for a small, quick suite.** With 12 mutants of the PostgreSQL settlement example it took 2.8 s, and forking in the middle of a test 18.2 s, both after a preparation of about a minute that these times leave out. Forking wins when the tests take long to reach the changed code: with a sleep of 30 s before them it took 48.0 s, and the copies 92.9 s. It is also for what no such copy holds, such as an open transaction. [How that was measured](#is-a-fork-worth-it).
-
-- [Showcase page](https://mutfork.vercel.app/), which plays back all five live runs second by second, with a narrated 44-second demo
-- HTML reports of the `-j 4` runs: [PostgreSQL](https://mutfork.vercel.app/reports/pg-c4.html) and [Redis](https://mutfork.vercel.app/reports/c4.html)
-- [Repository](https://github.com/vayungodara/mutfork)
+- [Showcase page](https://mutfork.vercel.app/) with the demo video, and with live runs that play back second by second
+- [How it works](#how-it-works): one build with every mutant in it, a guest service, and Virtax's points
+- [What it found in crates.io](#on-the-job-queue-of-cratesio): a change that turns the retry backoff around, and that no test notices
+- [When a fork is worth it](#is-a-fork-worth-it), and when a plain copy of the database is faster
 
 [![The PostgreSQL run at -j 4 on one time axis: one VM is prepared in 63.3 s and captured while it runs, then 26 live forks go four at a time and take 60.2 s](docs/og.png)](https://mutfork.vercel.app/)
 
-## Live results
+## How it works
 
-These are the runs of the default engine that the showcase page plays back, on a server in Frankfurt. **They were made on 26 and 27 December 2026 with the code of then**, which drove Virtax 0.1.21 through its `vx` command. mutfork has used the Rust SDK since 29 December. For the engines side by side, see [Is a fork worth it?](#is-a-fork-worth-it)
+There are two engines that fork. `midtest` forks in the middle of a test. `legacy`, the default, forks before the build. It needs no guest service, and it is what `midtest` is checked against. A third one, `pg-template`, makes no forks and is there to compare with.
+
+### A fork in the middle of a test
+
+`--engine midtest` builds once and runs the tests once:
+
+```text
+ source VM: one build with every mutant in it, all of them off
+
+ BEGIN ── BEGIN ── BEGIN ──●─────────────────────●──────▶ the tests end, unmutated
+                           │ a test reaches m4   │ … m7
+                           │ and stands still    │
+                           │ for the capture     ▼
+                           ▼                     a fork of its own
+      fork of that instant: the same test on
+      the same line, in the same transactions
+                           │ Virtax asks the guest service: after-start-from-point
+                           ▼ the answer switches m4 on
+             the test goes on as m4: killed or survived
+```
+
+1. Every mutant is compiled in behind a switch. One that cannot be, or does not compile with the others, is left out and gets a fork and a build of its own as with `legacy`. An example is `a || b || c` with the last `||` changed: that is `a || (b && c)`, and no switch at one operator makes it so. Another is `+` between two values of a type of your own: the compiler may read the line in another way with `-` there, so only arithmetic on Rust's own numbers is switched.
+2. At a comparison of plain values, such as numbers and strings, the test works out both results. While they are the same, the mutant makes no difference and the test goes on. A mutant that never makes a difference has survived, and no fork was needed to know it.
+3. When they first differ, or at any other mutant, the test stands still, the VM is captured, and the test goes on unmutated. The capture is this mutant's own point.
+4. In the fork, mutfork's [guest service](guest/README.md) answers Virtax's `after-start-from-point` hook by switching the mutant on. mutfork takes no verdict from a fork until the agent in it has said that it is a fork, which machine it is, and that this mutant is on.
+
+`examples/postgres-settlement` is made for this. Three desks pay the sellers of a marketplace at the same time. 11 of the 12 mutants make a difference, and each of those is forked while all three transactions are open. PostgreSQL refuses to copy a database at such a moment: `CREATE DATABASE ... TEMPLATE` ends with `55006`, `source database is being accessed by other users`. A copy made afterwards would not have the open transactions in it.
+
+### A fork before the build
+
+`legacy` starts every mutant from the same point, before the tests. Each fork changes a file, builds it and runs all the tests. The drawing shows the Redis ledger. `postgres-orders` goes the same way, with a PostgreSQL that `setup.sh` installs, migrates and fills.
+
+```text
+   your project
+        │  upload
+        ▼
+┌──────────────────────────────────────────────┐
+│ source VM                      prepared once │
+│   1. boot rust:1-slim                        │
+│   2. start Redis, load 282,252 commands      │
+│   3. cargo test --no-run                     │
+└───────────────────────┬──────────────────────┘
+                        │  capture
+                        ▼
+┌──────────────────────────────────────────────┐
+│ point: live RAM + frozen boot disk           │
+└───┬────────────┬───────────┬───────────┬─────┘
+    │            │           │           │      copy the boot disk,
+    ▼            ▼           ▼           ▼      start a machine from the point
+┌─────────┐  ┌────────┐  ┌────────┐  ┌────────┐
+│ control │  │ m1     │  │ m2     │  │ m15    │ one live fork each,
+│         │  │        │  │        │… │        │ -j N at a time
+│ no edit │  │ mutate │  │ mutate │  │ mutate │
+│ build   │  │ build  │  │ build  │  │ build  │ the same Redis process,
+│ test    │  │ test   │  │ test   │  │ test   │ still running, still full
+│ canary  │  │ canary │  │ canary │  │ canary │ fails on another run's writes
+└───┬─────┘  └───┬────┘  └───┬────┘  └───┬────┘
+    ▼            ▼           ▼           ▼
+  each VM goes, with its disk, once its result is in
+                        │
+                        ▼
+  the source VM, point, disks and network go,
+  and mutfork asks the cluster what is left
+```
+
+1. mutfork finds the mutants on your computer, by parsing every `.rs` file under a `src` directory.
+2. It makes a network and a boot disk from an OCI image, and boots the source VM.
+3. It uploads the project to `/work`, then runs the setup and build commands. `target/`, `.git/`, `.virtax-state/` and everything whose name starts with `.env` are never uploaded.
+4. It captures a point of the running VM. The point holds the VM's memory, its processes and a frozen copy of its disk.
+5. It forks once without a mutation. If the tests fail there, the run stops: otherwise a broken fork would look like a perfect score.
+6. For each mutant it copies the point's disk, starts a machine from the point, writes the changed file, builds, tests and removes the machine.
+7. It removes everything the run made, also after a failure, a panic or Ctrl-C, and asks the cluster what is left. A mutant whose fork fails is an `error`, and the others go on.
+
+### The two have to agree
+
+`tests/` compares them on every mutant of every example, 15 for Redis, 26 for PostgreSQL orders and 12 for settlement, with real processes and a real PostgreSQL server but without VMs. `mutfork bench` compares them again in every live run.
+
+### What it uses of Virtax
+
+mutfork talks to the cluster with the Rust SDK, all of it in [`src/sdk.rs`](src/sdk.rs):
+
+| Virtax | What mutfork does with it |
+| - | - |
+| A point of a running machine | Holds the memory, the processes and the disk at one instant. With `legacy` it is taken once, before the first mutant. With `midtest` each mutant that makes a difference has one of its own, taken while the test stands still |
+| A disk copied from the point's frozen one, and a machine started from both | The fork. Nothing it writes gets to another one |
+| A guest service and its `after-start-from-point` hook | How the program in the VM learns that it is in a fork now. Virtax waits for the answer before it says that the fork runs, and the mutant is switched on inside that answer |
+| A call into a guest service from outside | How mutfork hears that a test has reached a mutant, lets it go on after the capture, and asks a fork what it is before it takes a verdict from it |
+| Tags | Everything that a run makes has one. By it a run finds what is left at its end, and `mutfork clean` what a killed one left behind |
+
+[`guest/README.md`](guest/README.md) has the conversation between the test, the agent, mutfork and Virtax step by step.
+
+### How state bleed is caught
+
+The ledger's tests move money, use up ids, hit rate limits and pay out a whole batch, and they never clean up. `state_bleed_canary` reads the database before any of them changes it. It fails if another run has used this Redis, if a count or the sum of all money differs, or if this Redis is not the very process that was filled.
+
+The shop's tests are rougher. They let eight buyers race for the last three items, roll transactions back and delete 25,858 old orders. Its canary first takes a number from a PostgreSQL sequence, which never gives one twice, not even after a rollback. Then it compares a hash over all rows of each table, the next order number and the server's start time with what was recorded when the data went in.
+
+In each live Redis run the canary passed in the control fork and in the 13 mutants whose tests ran to the end. The other two give no answer: one does not compile, and one ran into the timeout.
+
+That timeout is `m12`. It turns `> 0` into `>= 0` in the loop that pays the batch, so the loop never ends. The 5 s limit stopped it, its VM was removed, and the other mutants went on.
+
+In both PostgreSQL runs all 26 mutants had their tests run to the end, and the canary passed in every one and in the control forks.
+
+## On the job queue of crates.io
+
+[`examples/crates-io`](examples/crates-io/README.md) runs mutfork on `crates_io_worker`, the crate that runs the background jobs of crates.io, with its own tests and a real PostgreSQL. 3 of its 11 mutants survive. With one of them, a failed job is tried again sooner after every failure, where its README promises exponential backoff:
+
+```diff
+- .lt(now - 1.minute().into_sql::<Interval>() * power(2, background_jobs::retries)),
++ .lt(now - 1.minute().into_sql::<Interval>() / power(2, background_jobs::retries)),
+```
+
+The code there is right. What is missing is a test that would notice if it broke.
+
+## How fast it is
+
+### Is a fork worth it?
+
+Not for a small suite on one PostgreSQL database: copying the database is faster. It is for tests that take long to reach the mutant, and for state that a copy of the database does not have.
+
+`mutfork bench` ran all 12 mutants of `examples/postgres-settlement` with each engine, five times at each setting, on 29 December 2026. These are medians of the wall clock for all mutants. The preparation before them, once in every run, is not in it:
+
+| Engine | `-j 1` | `-j 2` | `-j 4` | `-j 8` | `-j 4`, tests that start with 30 s of sleep |
+| - | -: | -: | -: | -: | -: |
+| `pg-template`, no forks | **7.7 s** | **2.7 s** | **2.8 s** | **1.8 s** | 92.9 s |
+| `midtest` | 26.9 s | 22.3 s | 18.2 s | 18.4 s | **48.0 s** |
+| `legacy` | 84.3 s | 58.6 s | 54.9 s | 52.5 s | 140.7 s |
+
+**These times are not from the host above.** The VMs were nested three deep on a shared desktop, on a machine with 6 processors and 9 GiB, with 512 MiB for each VM. Compare the engines with each other, and not these times with the first table. The benchmark has not run on a server yet.
+
+- `midtest` took about a third of `legacy`'s time at every setting. It builds once and not once for each mutant.
+- `pg-template` was 3.5 to 10 times as fast as `midtest`. These tests take less than a second, and copying their database took 87 ms at `-j 4`.
+- The preparation at `-j 4` took 77.3 s for `pg-template`, 55.0 s for `midtest` and 55.2 s for `legacy`. `pg-template` builds the project once for each of its four workers, in one larger VM.
+- With the sleep, `midtest` was 1.9 times as fast as `pg-template`. It waits those 30 s once, and the others wait them for every mutant. By these two measurements both would take the same with a start of about 8 s, which was not tried.
+- A fork at `-j 4` ran after 1.4 s with `midtest` (p95 2.2 s, max 2.3 s) and after 149 ms with `legacy` (p95 258 ms, max 344 ms). The first answer from the database in it took 4.4 s and 4.0 s. At `-j 1` that was 1.8 s and 1.2 s, so most of it is probably the VMs waiting for those 6 processors. Capturing the VM took 239 ms (p95 751 ms, max 1.6 s).
+
+Every run that ended had the same verdicts, 11 killed and 1 survived, and no run left anything on the cluster. Two of the 60 runs without the sleep did not end: `pg-template` at `-j 8` found no memory for its 4 GiB VM. That setting ran five times more afterwards, by itself, and 1.8 s is from those. The three that had ended took 2.7 s.
+
+All tables are in [`benchmarks/engines/`](benchmarks/engines).
+
+### The first live runs
+
+These are runs of the default engine, on a server in Frankfurt. **They were made on 26 and 27 December 2026 with the code of then**, which drove Virtax 0.1.21 through its `vx` command. mutfork has used the Rust SDK since 29 December. For the engines side by side, see [Is a fork worth it?](#is-a-fork-worth-it)
 
 Two targets, each with a real database that the tests change:
 
@@ -61,127 +200,6 @@ Two things in the logs need explaining:
 
 - The canary count in `live-run-2.log` ended in a `jq` error, from a quoting mistake in the shell. The zeros above are counted from the JSON files, with the command under [Reproduce the numbers](#reproduce-the-numbers).
 - The lists of what is left on the cluster, in `live-run-2.log` and `live-run-pg.log`, show `smoke-*` resources. They belong to a manual test of Virtax from before the runs. Nothing named `mutfork-*` is there. After Redis at `-j 8` no such list was taken, so that 0 is mutfork's own check of the cluster.
-
-## How it works
-
-This is the default engine, `legacy`. The drawing shows the Redis ledger. `postgres-orders` goes the same way, with a PostgreSQL that `setup.sh` installs, migrates and fills.
-
-```text
-   your project
-        │  upload
-        ▼
-┌──────────────────────────────────────────────┐
-│ source VM                      prepared once │
-│   1. boot rust:1-slim                        │
-│   2. start Redis, load 282,252 commands      │
-│   3. cargo test --no-run                     │
-└───────────────────────┬──────────────────────┘
-                        │  capture
-                        ▼
-┌──────────────────────────────────────────────┐
-│ point: live RAM + frozen boot disk           │
-└───┬────────────┬───────────┬───────────┬─────┘
-    │            │           │           │      copy the boot disk,
-    ▼            ▼           ▼           ▼      start a machine from the point
-┌─────────┐  ┌────────┐  ┌────────┐  ┌────────┐
-│ control │  │ m1     │  │ m2     │  │ m15    │ one live fork each,
-│         │  │        │  │        │… │        │ -j N at a time
-│ no edit │  │ mutate │  │ mutate │  │ mutate │
-│ build   │  │ build  │  │ build  │  │ build  │ the same Redis process,
-│ test    │  │ test   │  │ test   │  │ test   │ still running, still full
-│ canary  │  │ canary │  │ canary │  │ canary │ fails on another run's writes
-└───┬─────┘  └───┬────┘  └───┬────┘  └───┬────┘
-    ▼            ▼           ▼           ▼
-  each VM goes, with its disk, once its result is in
-                        │
-                        ▼
-  the source VM, point, disks and network go,
-  and mutfork asks the cluster what is left
-```
-
-1. mutfork finds the mutants on your computer, by parsing every `.rs` file under a `src` directory.
-2. It makes a network and a boot disk from an OCI image, and boots the source VM.
-3. It uploads the project to `/work`, then runs the setup and build commands. `target/`, `.git/`, `.virtax-state/` and everything whose name starts with `.env` are never uploaded.
-4. It captures a point of the running VM. The point holds the VM's memory, its processes and a frozen copy of its disk.
-5. It forks once without a mutation. If the tests fail there, the run stops: otherwise a broken fork would look like a perfect score.
-6. For each mutant it copies the point's disk, starts a machine from the point, writes the changed file, builds, tests and removes the machine.
-7. It removes everything the run made, also after a failure, a panic or Ctrl-C, and asks the cluster what is left. A mutant whose fork fails is an `error`, and the others go on.
-
-## Two engines
-
-`legacy` starts every mutant from the same point, before the tests. Each fork changes a file, builds it and runs all the tests. It needs nothing special of the cluster, and it is what the other engine is checked against.
-
-`midtest` builds once and runs the tests once:
-
-```text
- source VM: one build with every mutant in it, all of them off
- ──────────────────────────────────────────────────────────────▶ the tests run
-      │ BEGIN … BEGIN … BEGIN …      │                      │
-      │                              ▼ a test reaches m4,   ▼ … m7
-      │                         stands still for the capture,
-      │                         and goes on unmutated
-      ▼
- fork of that instant: the same test, on the same line, in the same transactions
-      │  Virtax asks the guest service: after-start-from-point
-      ▼  the answer switches m4 on, and the test goes on as m4
-   killed or survived
-```
-
-1. Every mutant is compiled in behind a switch. One that cannot be, or does not compile with the others, is left out and gets a fork and a build of its own as with `legacy`. An example is `a || b || c` with the last `||` changed: that is `a || (b && c)`, and no switch at one operator makes it so. Another is `+` between two values of a type of your own: the compiler may read the line in another way with `-` there, so only arithmetic on Rust's own numbers is switched.
-2. At a comparison of plain values, such as numbers and strings, the test works out both results. While they are the same, the mutant makes no difference and the test goes on. A mutant that never makes a difference has survived, and no fork was needed to know it.
-3. When they first differ, or at any other mutant, the test stands still, the VM is captured, and the test goes on unmutated. The capture is this mutant's own point.
-4. In the fork, mutfork's [guest service](guest/README.md) answers Virtax's `after-start-from-point` hook by switching the mutant on. mutfork takes no verdict from a fork until the agent in it has said that it is a fork, which machine it is, and that this mutant is on.
-
-`examples/postgres-settlement` is made for this. Three desks pay the sellers of a marketplace at the same time. 11 of the 12 mutants make a difference, and each of those is forked while all three transactions are open. PostgreSQL refuses to copy a database at such a moment: `CREATE DATABASE ... TEMPLATE` ends with `55006`, `source database is being accessed by other users`. A copy made afterwards would not have the open transactions in it.
-
-Both engines have to agree. `tests/` compares them on every mutant of every example, 15 for Redis, 26 for PostgreSQL orders and 12 for settlement, with real processes and a real PostgreSQL server but without VMs. `mutfork bench` compares them again in every live run.
-
-### Is a fork worth it?
-
-Not for a small suite on one PostgreSQL database: copying the database is faster. It is for tests that take long to reach the mutant, and for state that a copy of the database does not have.
-
-`mutfork bench` ran all 12 mutants of `examples/postgres-settlement` with each engine, five times at each setting, on 29 December 2026. These are medians of the wall clock for all mutants. The preparation before them, once in every run, is not in it:
-
-| Engine | `-j 1` | `-j 2` | `-j 4` | `-j 8` | `-j 4`, tests that start with 30 s of sleep |
-| - | -: | -: | -: | -: | -: |
-| `pg-template`, no forks | **7.7 s** | **2.7 s** | **2.8 s** | **1.8 s** | 92.9 s |
-| `midtest` | 26.9 s | 22.3 s | 18.2 s | 18.4 s | **48.0 s** |
-| `legacy` | 84.3 s | 58.6 s | 54.9 s | 52.5 s | 140.7 s |
-
-**These times are not from the host above.** The VMs were nested three deep on a shared desktop, on a machine with 6 processors and 9 GiB, with 512 MiB for each VM. Compare the engines with each other, and not these times with the first table. The benchmark has not run on a server yet.
-
-- `midtest` took about a third of `legacy`'s time at every setting. It builds once and not once for each mutant.
-- `pg-template` was 3.5 to 10 times as fast as `midtest`. These tests take less than a second, and copying their database took 87 ms at `-j 4`.
-- The preparation at `-j 4` took 77.3 s for `pg-template`, 55.0 s for `midtest` and 55.2 s for `legacy`. `pg-template` builds the project once for each of its four workers, in one larger VM.
-- With the sleep, `midtest` was 1.9 times as fast as `pg-template`. It waits those 30 s once, and the others wait them for every mutant. By these two measurements both would take the same with a start of about 8 s, which was not tried.
-- A fork at `-j 4` ran after 1.4 s with `midtest` (p95 2.2 s, max 2.3 s) and after 149 ms with `legacy` (p95 258 ms, max 344 ms). The first answer from the database in it took 4.4 s and 4.0 s. At `-j 1` that was 1.8 s and 1.2 s, so most of it is probably the VMs waiting for those 6 processors. Capturing the VM took 239 ms (p95 751 ms, max 1.6 s).
-
-Every run that ended had the same verdicts, 11 killed and 1 survived, and no run left anything on the cluster. Two of the 60 runs without the sleep did not end: `pg-template` at `-j 8` found no memory for its 4 GiB VM. That setting ran five times more afterwards, by itself, and 1.8 s is from those. The three that had ended took 2.7 s.
-
-All tables are in [`benchmarks/engines/`](benchmarks/engines).
-
-### How state bleed is caught
-
-The ledger's tests move money, use up ids, hit rate limits and pay out a whole batch, and they never clean up. `state_bleed_canary` reads the database before any of them changes it. It fails if another run has used this Redis, if a count or the sum of all money differs, or if this Redis is not the very process that was filled.
-
-The shop's tests are rougher. They let eight buyers race for the last three items, roll transactions back and delete 25,858 old orders. Its canary first takes a number from a PostgreSQL sequence, which never gives one twice, not even after a rollback. Then it compares a hash over all rows of each table, the next order number and the server's start time with what was recorded when the data went in.
-
-In each live Redis run the canary passed in the control fork and in the 13 mutants whose tests ran to the end. The other two give no answer: one does not compile, and one ran into the timeout.
-
-That timeout is `m12`. It turns `> 0` into `>= 0` in the loop that pays the batch, so the loop never ends. The 5 s limit stopped it, its VM was removed, and the other mutants went on.
-
-In both PostgreSQL runs all 26 mutants had their tests run to the end, and the canary passed in every one and in the control forks.
-
-## On the job queue of crates.io
-
-[`examples/crates-io`](examples/crates-io/README.md) runs mutfork on `crates_io_worker`, the crate that runs the background jobs of crates.io, with its own tests and a real PostgreSQL. 3 of its 11 mutants survive. With one of them, a failed job is tried again sooner after every failure, where its README promises exponential backoff:
-
-```diff
-- .lt(now - 1.minute().into_sql::<Interval>() * power(2, background_jobs::retries)),
-+ .lt(now - 1.minute().into_sql::<Interval>() / power(2, background_jobs::retries)),
-```
-
-The code there is right. What is missing is a test that would notice if it broke.
 
 ## What is new
 
@@ -259,7 +277,7 @@ EXAMPLES=postgres-settlement scripts/bench_compare.sh reports/slow-start --at 4 
   --api-key-file ~/.config/virtax/api-key --test 'sleep 30 && cargo test --offline' --timeout 120
 ```
 
-The table under [Live results](#live-results):
+The table under [The first live runs](#the-first-live-runs):
 
 ```bash
 key=~/.config/virtax/api-key
@@ -276,7 +294,7 @@ for n in 1 4; do
 done
 ```
 
-These commands print the speedups and the canary's failures. Put `benchmarks` in place of `reports` to check the table above:
+These commands print the speedups and the canary's failures. Put `benchmarks` in place of `reports` to check the table there:
 
 ```bash
 jq -s '.[0].timing.wall_ms as $one | .[] | $one / .timing.wall_ms' reports/c1.json reports/c4.json reports/c8.json
@@ -340,7 +358,7 @@ timeout = 5
 
 **A part of a project.** `mutate = ["crates/jobs"]` changes only the source at or under these paths. All of the project is still sent and built. In a workspace, give `build` and `test` the package too, such as `cargo test --offline -p jobs`.
 
-**Concurrency.** `-j N` is how many forks run at the same time: 4 unless given. Start with the host's vCPUs divided by `--cpus`, which is 4 on the host above.
+**Concurrency.** `-j N` is how many forks run at the same time: 4 unless given. Start with the host's vCPUs divided by `--cpus`, such as 4 for a host with 8 and VMs with 2.
 
 **Source that reads itself.** With `midtest` the tests run on source that has switches in it, on the same lines but not in the same columns. A project that looks at its own text, with `column!()`, `include_str!` or a build script, sees them and may come to another verdict. So may one whose own cargo settings replace both compiler wrappers, which are what keeps lints at warnings, or one whose tests depend on what the compiler makes of it, such as the size of a future or two constants having one address. `legacy` builds every mutant from its plain text.
 
