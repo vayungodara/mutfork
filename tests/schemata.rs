@@ -88,7 +88,7 @@ fn crates_without_std_and_linked_files_are_left_as_they_are() {
     fs::create_dir_all(project.join("linked/src")).expect("it is made");
     symlink(root.join("elsewhere.rs"), project.join("linked/src/lib.rs")).expect("it is linked");
 
-    let project = Project::read(&project).expect("it is read");
+    let project = Project::read(&project, &[]).expect("it is read");
     let schemata = Schemata::new(&project).expect("it is rewritten");
     let mutants = project.mutants;
     let switched: Vec<&str> = schemata
@@ -135,7 +135,7 @@ fn a_mutant_switched_on_is_the_same_as_the_changed_source() {
     )
     .expect("it is written");
 
-    let project = Project::read(&project).expect("it is read");
+    let project = Project::read(&project, &[]).expect("it is read");
     let mut schemata = Schemata::new(&project).expect("it is rewritten");
     let mutants = project.mutants;
     // Until what does not compile is out of it, as in the VM.

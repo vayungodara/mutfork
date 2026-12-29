@@ -79,7 +79,11 @@ impl Schemata {
         let mut sources = BTreeMap::new();
         for (file, text) in &project.sources {
             let places = by_file.remove(file.as_str());
-            let is_root = is_root(file);
+            // A crate without a mutant is not written again, or cargo would build it again.
+            let is_root = is_root(file)
+                && mutants
+                    .iter()
+                    .any(|mutant| mutant.file.starts_with(crate_dir(file)));
             if places.is_none() && !is_root {
                 continue;
             }

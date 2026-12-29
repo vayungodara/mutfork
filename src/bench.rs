@@ -52,7 +52,7 @@ pub fn run(
     mut each: impl FnMut(&Trial) -> Result<()>,
 ) -> Result<Vec<Trial>> {
     // Once for all runs, or they could be of different projects.
-    let project = runner::read(root)?;
+    let project = runner::read(root, &config.mutate)?;
     // What a run was not told of may appear after its end, and goes at the end of all.
     let _made = Made::by(vx, &config.run)?;
     let mut trials = Vec::new();

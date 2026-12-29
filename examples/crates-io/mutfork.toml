@@ -1,0 +1,8 @@
+# For crates.io's own job queue, the crate `crates_io_worker`: see fetch.sh.
+image = "docker.io/library/rust:1.101.0-slim"
+memory = "3G"
+setup = "sh mutfork-setup.sh"
+build = "cargo test --offline -p crates_io_worker --no-run"
+test = "TEST_DATABASE_URL=postgres://postgres@127.0.0.1/postgres cargo test --offline -p crates_io_worker"
+engine = "midtest"
+mutate = ["crates/crates_io_worker"]

@@ -93,6 +93,8 @@ pub struct Config {
     /// How many forks to make after the mutants only to time the first answer of
     /// that database in each.
     pub probes: usize,
+    /// The files and directories to mutate, or none for all of the project.
+    pub mutate: Vec<String>,
 }
 
 /// Tests every mutant of the project, and removes all it made on the cluster.
@@ -103,12 +105,12 @@ pub struct Config {
 /// the tests do not pass without a mutation. A failure in one fork is that
 /// mutant's [`Outcome::Error`] instead.
 pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
-    run_read(vx, &read(root)?, config)
+    run_read(vx, &read(root, &config.mutate)?, config)
 }
 
 /// Reads a project that has mutants.
-pub(crate) fn read(root: &Path) -> Result<Project> {
-    let project = Project::read(root)?;
+pub(crate) fn read(root: &Path, only: &[String]) -> Result<Project> {
+    let project = Project::read(root, only)?;
     if project.mutants.is_empty() {
         bail!("found nothing to mutate in {}", root.display());
     }

@@ -35,6 +35,7 @@ fn config(concurrency: usize) -> Config {
         engine: Engine::Legacy,
         database: None,
         probes: 0,
+        mutate: Vec::new(),
     }
 }
 

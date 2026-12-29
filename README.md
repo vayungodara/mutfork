@@ -172,6 +172,17 @@ That timeout is `m12`. It turns `> 0` into `>= 0` in the loop that pays the batc
 
 In both PostgreSQL runs all 26 mutants had their tests run to the end, and the canary passed in every one and in the control forks.
 
+## On the job queue of crates.io
+
+[`examples/crates-io`](examples/crates-io/README.md) runs mutfork on `crates_io_worker`, the crate that runs the background jobs of crates.io, with its own tests and a real PostgreSQL. 3 of its 11 mutants survive. With one of them, a failed job is tried again sooner after every failure, where its README promises exponential backoff:
+
+```diff
+- .lt(now - 1.minute().into_sql::<Interval>() * power(2, background_jobs::retries)),
++ .lt(now - 1.minute().into_sql::<Interval>() / power(2, background_jobs::retries)),
+```
+
+The code there is right. What is missing is a test that would notice if it broke.
+
 ## What is new
 
 `cargo-mutants` gives each parallel job its own copy of the source tree. A database is outside that copy, and [its docs](https://mutants.rs/parallelism.html) say that a suite which talks to one may not work with parallel jobs. mutfork copies the whole running machine instead, so each mutant has a database of its own, running and filled.
@@ -302,7 +313,7 @@ The summary is always printed. `--json PATH` and `--html PATH` write the whole r
 
 | In the JSON | What it is |
 | - | - |
-| `run` | The image, the size, the commands, the concurrency, the timeout |
+| `run` | The image, the size, the commands, the concurrency, the timeout, and `mutate`: the paths to mutate, or none for all |
 | `summary` | A count for each outcome, `score` from 0 to 1, and `leaked`: things left on the cluster |
 | `prepare`, `control` | The work done once, and the fork without a mutation |
 | `fork_latency` | `p50_ms`, `p95_ms`, `max_ms` and `mean_ms`, from asking for the disk copy until the fork runs |
@@ -316,7 +327,7 @@ The printed summary and the HTML page cut milliseconds to whole numbers, so the 
 
 ## Your own project
 
-A `mutfork.toml` in the project's directory can have any of `image`, `cpus`, `memory`, `setup`, `build`, `test`, `timeout`, `concurrency`, `engine` and `database`. An option on the command line wins over it. A name that does not exist is an error.
+A `mutfork.toml` in the project's directory can have any of `image`, `cpus`, `memory`, `setup`, `build`, `test`, `timeout`, `concurrency`, `engine`, `database` and `mutate`. An option on the command line wins over it. A name that does not exist is an error.
 
 ```toml
 setup = "sh setup.sh"
@@ -326,6 +337,8 @@ timeout = 5
 **Services.** Start what the tests need in the setup command, in the background. `redis-server --daemonize yes` works. A process with a session of its own lives on when the setup command ends. Send its output to a file or `/dev/null`, because the command's pipes close behind it.
 
 **Dependencies.** The default setup is `cargo fetch`, so a project with dependencies needs a source VM that reaches the internet, or vendored crates. Builds and tests after that are `--offline`.
+
+**A part of a project.** `mutate = ["crates/jobs"]` changes only the source at or under these paths. All of the project is still sent and built. In a workspace, give `build` and `test` the package too, such as `cargo test --offline -p jobs`.
 
 **Concurrency.** `-j N` is how many forks run at the same time: 4 unless given. Start with the host's vCPUs divided by `--cpus`, which is 4 on the host above.
 
@@ -365,6 +378,7 @@ The `if` of a match arm is mutated too. Types, patterns, attributes, code inside
 | `examples/stateful-ledger` | A payments ledger whose tests change a real Redis |
 | `examples/postgres-orders` | A web shop's order service whose tests change and delete rows of a real PostgreSQL |
 | `examples/postgres-settlement` | Three desks that settle in transactions open at the same time, for `midtest` |
+| `examples/crates-io` | What it takes to run on crates.io's job queue, and what came out |
 | `examples/pricing` | A small target whose tests have gaps on purpose |
 | `ops/`, `scripts/` | A cluster file to fill in, the live proof with one command, and the comparison of the engines |
 | `docs/` | The showcase page, with its demo and copies of the reports in `benchmarks/` |

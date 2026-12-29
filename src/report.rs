@@ -302,6 +302,7 @@ impl Report {
                 "setup": config.setup,
                 "build": config.build,
                 "test": config.test,
+                "mutate": config.mutate,
                 "timeout_ms": millis(self.timeout),
             },
             "summary": {
@@ -581,6 +582,7 @@ pub(crate) mod tests {
                 engine: Engine::Legacy,
                 database: None,
                 probes: 0,
+                mutate: Vec::new(),
             },
             started: SystemTime::UNIX_EPOCH + ms(1_798_300_000_000),
             timeout: ms(5_000),

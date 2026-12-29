@@ -51,6 +51,10 @@ pub struct Settings {
     /// it, as VARIABLE=user@host:port/name; for --engine pg-template and `bench`
     #[arg(long)]
     pub database: Option<String>,
+    /// A file or directory of the project to mutate, and may be given again. All of the
+    /// project is still built and sent to the VM [default: every `src` directory]
+    #[arg(long, value_name = "PATH")]
+    pub mutate: Option<Vec<String>>,
 }
 
 impl Settings {
@@ -82,6 +86,7 @@ impl Settings {
             concurrency: self.concurrency.or(other.concurrency),
             engine: self.engine.or(other.engine),
             database: self.database.or(other.database),
+            mutate: self.mutate.or(other.mutate),
         }
     }
 
@@ -103,6 +108,7 @@ impl Settings {
             engine: self.engine.unwrap_or_default(),
             database: self.database,
             probes: 0,
+            mutate: self.mutate.unwrap_or_default(),
         }
     }
 }

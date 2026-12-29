@@ -37,6 +37,10 @@ enum Sub {
     Mutants {
         /// The project's directory
         project: PathBuf,
+        /// Only those of this file or directory, and may be given again [default: as in
+        /// the project's mutfork.toml]
+        #[arg(long, value_name = "PATH")]
+        mutate: Option<Vec<String>>,
     },
     /// Remove what an interrupted run left on the cluster
     Clean(Clean),
@@ -169,8 +173,12 @@ fn command() -> Result<ExitCode> {
             }
         }
         Sub::Bench(bench) => return compare(*bench),
-        Sub::Mutants { project: root } => {
-            let mutants = Project::read(&root)?.mutants;
+        Sub::Mutants {
+            project: root,
+            mutate,
+        } => {
+            let only = mutate.or(Settings::load(&root)?.mutate).unwrap_or_default();
+            let mutants = Project::read(&root, &only)?.mutants;
             for mutant in &mutants {
                 println!("{mutant}");
             }

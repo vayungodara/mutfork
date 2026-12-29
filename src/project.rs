@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use tar::{Builder, Header, HeaderMode};
 
 use crate::mutate::{self, Mutant};
@@ -45,13 +45,14 @@ pub struct Project {
 
 impl Project {
     /// Reads the project in this directory, and finds the mutants of every Rust file
-    /// under a `src` directory.
+    /// under a `src` directory. With any `only`, that is every such file at or under
+    /// one of these paths.
     ///
     /// # Errors
     ///
-    /// Fails when a file cannot be read, a name is not UTF-8, or a source file is not
-    /// Rust.
-    pub fn read(root: &Path) -> Result<Self> {
+    /// Fails when a file cannot be read, a name is not UTF-8, a source file is not
+    /// Rust, or there is none at a path of `only`.
+    pub fn read(root: &Path, only: &[String]) -> Result<Self> {
         let mut builder = Builder::new(Vec::new());
         builder.mode(HEADER);
         builder.follow_symlinks(false);
@@ -80,8 +81,17 @@ impl Project {
             }
         }
         let mut mutants = Vec::new();
+        let mut unused: Vec<&String> = only.iter().collect();
         for (file, text) in sources.iter().filter(|(file, _)| is_mutable(file)) {
-            mutants.extend(mutate::find(file, text)?);
+            // A whole name of a directory, and not only the start of one.
+            let is_in = |path: &String| Path::new(file).starts_with(path);
+            if only.is_empty() || only.iter().any(is_in) {
+                unused.retain(|path| !is_in(path));
+                mutants.extend(mutate::find(file, text)?);
+            }
+        }
+        if let Some(path) = unused.first() {
+            bail!("no source file to mutate at {path} in {}", root.display());
         }
         let name = root.canonicalize()?;
         let name = name.file_name().unwrap_or_default().to_string_lossy();
@@ -181,6 +191,35 @@ mod tests {
         let sent = files(&root).unwrap();
         fs::remove_dir_all(root).unwrap();
         assert_eq!(sent, ["Cargo.toml", "src/lib.rs"]);
+    }
+
+    #[test]
+    fn only_what_is_asked_for_is_mutated_and_all_of_it_is_sent() {
+        let root = env::temp_dir().join(format!("mutfork-only-{}", process::id()));
+        for file in ["jobs/src/lib.rs", "jobs/src/run.rs", "jobs-api/src/lib.rs"] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "fn yes() -> bool { true }\n").unwrap();
+        }
+        let read = |only: &[&str]| {
+            let only: Vec<String> = only.iter().map(|path| (*path).to_owned()).collect();
+            let project = Project::read(&root, &only)?;
+            assert_eq!(project.sources.len(), 3, "{only:?}");
+            let files = project.mutants.into_iter().map(|mutant| mutant.file);
+            anyhow::Ok(files.collect::<Vec<_>>())
+        };
+        let all = read(&[]).unwrap();
+        let one = read(&["jobs/"]).unwrap();
+        let two = read(&["jobs/src/run.rs", "jobs-api"]).unwrap();
+        let none = read(&["jobs", "job"]).unwrap_err().to_string();
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(one, ["jobs/src/lib.rs", "jobs/src/run.rs"]);
+        assert_eq!(two, ["jobs-api/src/lib.rs", "jobs/src/run.rs"]);
+        assert!(
+            none.starts_with("no source file to mutate at job in "),
+            "{none}"
+        );
     }
 
     #[test]

@@ -463,6 +463,9 @@ fn footer(report: &Report) -> String {
         "Tests",
         &format!("{}, given {}", code(&config.test), human(report.timeout)),
     );
+    if !config.mutate.is_empty() {
+        row("Mutated only", &code(&config.mutate.join(" ")));
+    }
     row(
         "Run",
         &format!(

@@ -96,6 +96,7 @@ fn config() -> Config {
         engine: Engine::MidTest,
         database: None,
         probes: 0,
+        mutate: Vec::new(),
     }
 }
 
