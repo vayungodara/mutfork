@@ -166,7 +166,8 @@ impl Schemata {
     /// lines. All of them when it does not say: then the build tells nothing.
     pub fn blamed(&self, output: &str) -> BTreeSet<usize> {
         let mut blamed = BTreeSet::new();
-        for (file, line) in blamed_lines(&uncoloured(output)) {
+        // A module may have been named with a path such as `./sub.rs`.
+        for (file, line) in blamed_lines(&uncoloured(output).replace("/./", "/")) {
             let sites = self.sources.get(file).into_iter();
             let sites = sites.flat_map(|source| &source.sites);
             let here = sites.filter(|site| site.lines.contains(&line));

@@ -118,15 +118,15 @@ macro_rules! compare {
 /// The numbers of the language, and `bool`. All their operators are there for the same
 /// types and give the same, so what the compiler takes an operand for is the same with
 /// each of them. Of other types it may take another one for the mutant, or none, or run
-/// other code when an operand goes. Such a mutant does not build here, and gets a build
-/// of its own.
+/// other code when an operand goes. A reference is such a type too: what `&x.into()` is
+/// comes from the operator, as `u8 + &_` leaves only `&u8`, and a project may have its
+/// own `u8 - &_`. Such a mutant does not build here, and gets a build of its own.
 pub(crate) trait Plain {}
 
 macro_rules! plain {
     ($($type:ty)*) => { $(impl Plain for $type {})* };
 }
 plain! { u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f32 f64 bool }
-impl<T: Plain> Plain for &T {}
 
 pub(crate) fn plain<T: Plain>(_: &T) {}
 
@@ -145,10 +145,11 @@ macro_rules! compute {
 /// Asked before the operands, whose order depends on their types.
 macro_rules! assign {
     ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {{
-        // Never runs, and never gets to what follows: nothing is moved here.
+        // Never runs, and never gets to what follows: nothing is moved here. Of copies,
+        // as there is no reference to a field of a packed struct.
         if false {
-            $crate::__mutfork::plain(&$a);
-            $crate::__mutfork::plain(&$b);
+            $crate::__mutfork::plain(&{ $a });
+            $crate::__mutfork::plain(&{ $b });
             loop {}
         }
         if $crate::__mutfork::hit($mutant) { $a $to $b } else { $a $from $b }

@@ -60,6 +60,44 @@ impl SubAssign<i32> for Kept {
     }
 }
 
+/// A number that only `-` takes, and only by reference.
+struct Own;
+
+impl Sub<&Own> for u8 {
+    type Output = u8;
+    fn sub(self, _: &Own) -> u8 {
+        42
+    }
+}
+
+impl SubAssign<&Own> for u8 {
+    fn sub_assign(&mut self, _: &Own) {
+        *self = 42;
+    }
+}
+
+trait Pick<T> {
+    fn pick(self) -> T;
+}
+
+impl Pick<u8> for u8 {
+    fn pick(self) -> u8 {
+        self
+    }
+}
+
+impl Pick<Own> for i32 {
+    fn pick(self) -> Own {
+        Own
+    }
+}
+
+#[repr(packed)]
+struct Packed {
+    _tag: u8,
+    count: u32,
+}
+
 /// Tells when it goes.
 struct Going<'a>(u8, &'a Cell<bool>);
 
@@ -233,6 +271,22 @@ fn told_by_the_operator(at: Instant, more: Duration) -> (usize, u8, bool) {
     (sum, kept.0, at + more > at)
 }
 
+/// The same of a number behind a reference. The last has no type without the `+`.
+fn told_by_a_reference() -> [u8; 3] {
+    let picked = 1.pick();
+    let mut sum = 5u8;
+    sum += &picked;
+    let first = 5u8 + &1.pick();
+    let last = 5u8 + &Default::default();
+    [sum, first, last]
+}
+
+fn packed() -> u32 {
+    let mut packed = Packed { _tag: 0, count: 5 };
+    packed.count += 2;
+    packed.count * 3
+}
+
 /// What an operand is made of goes after the statement, not after the operand.
 fn going(gone: &Cell<bool>) -> (u8, bool, bool, bool) {
     let pair = ((-Going(1, gone)).0 + 1, gone.replace(false));
@@ -350,6 +404,8 @@ fn main() {
     shown("told", || {
         told_by_the_operator(Instant::now(), Duration::from_secs(2))
     });
+    shown("told by a reference", told_by_a_reference);
+    shown("packed", packed);
     shown("going", || going(&Cell::new(false)));
     shown("borrowed", || {
         let (values, cell) = (Mutex::new(vec![1, 2, 3]), RefCell::new(8));

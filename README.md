@@ -329,7 +329,7 @@ timeout = 5
 
 **Concurrency.** `-j N` is how many forks run at the same time: 4 unless given. Start with the host's vCPUs divided by `--cpus`, which is 4 on the host above.
 
-**Source that reads itself.** With `midtest` the tests run on source that has switches in it, on the same lines but not in the same columns. A project that looks at its own text, with `column!()`, `include_str!` or a build script, sees them and may come to another verdict. So may one whose own cargo settings replace both compiler wrappers, which are what keeps lints at warnings. `legacy` builds every mutant from its plain text.
+**Source that reads itself.** With `midtest` the tests run on source that has switches in it, on the same lines but not in the same columns. A project that looks at its own text, with `column!()`, `include_str!` or a build script, sees them and may come to another verdict. So may one whose own cargo settings replace both compiler wrappers, which are what keeps lints at warnings, or one whose tests depend on what the compiler makes of it, such as the size of a future or two constants having one address. `legacy` builds every mutant from its plain text.
 
 ### Mutations
 
