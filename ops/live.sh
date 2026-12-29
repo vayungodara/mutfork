@@ -8,7 +8,8 @@
 # Run it on the computer that keeps this cluster.toml with its `.virtax-state`, and
 # that reaches the host by the `ssh` line in it. The host needs rustup, a C linker,
 # passwordless sudo and its API key in ~/.config/virtax/api-key. It is the host that
-# builds and runs everything; RESULTS, ./live-results unless given, gets the reports.
+# builds and runs everything. RESULTS, ./live-results unless given, is made for the
+# reports and must not exist yet: those of an earlier run would pass for this one's.
 #
 #   QUICK=1     only the live tests and one run of each engine at -j 4
 #   FRESH=1     there is no cluster yet: make it, and put its key on the host
@@ -18,7 +19,9 @@
 # What it changes: cluster.toml gets the release and the guest service, and the file
 # as it was stays beside it as cluster.toml.before-mutfork. Virtax does not upgrade
 # its only worker while machines are on it. Then nothing has changed on the cluster:
-# stop them, or remove those you no longer need, and run this again.
+# stop them, or remove those you no longer need, and run this again. While it runs the
+# host also has a registry on port 5017 and, if it has Docker, two firewall rules that
+# let the machines reach the internet. Both are gone at the end, however it comes.
 set -eu
 cluster=${1:?usage: ops/live.sh path/to/cluster.toml [RESULTS]}
 results=${2:-live-results}
@@ -37,20 +40,29 @@ host=$(value ssh "$cluster")
 at=$(value at "$cluster")
 release=$(value version "$root/ops/cluster.toml")
 [ -n "$host" ] && [ -n "$at" ] || fail "$cluster has no \`ssh\` or no \`at\` line"
+[ ! -e "$results" ] || fail "$results exists already: name another place for the results"
 # Without its state, virtax-install would take a cluster that runs for a new one.
 [ -n "${FRESH:-}" ] || [ -d "$home/.virtax-state" ] ||
     fail "there is no .virtax-state beside $cluster: run this where the cluster was installed from"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# Until the tests run, which do it themselves at their end, even without this computer.
+undo='if [ -e mutfork-live/undo.sh ]; then sh mutfork-live/undo.sh; rm mutfork-live/undo.sh; fi'
+handed_over=
+ended() {
+    [ -n "$handed_over" ] || ssh "$host" "$undo" || echo "$host: run mutfork-live/undo.sh there" >&2
+    rm -rf "$work"
+}
+trap ended EXIT
+trap 'exit 130' INT TERM
 
 say "Send the source to the host, build it there and offer the guest service's image"
+# Only what is needed: a checkout may have more in it, such as other cluster files.
 source=$work/source.tar
-if [ -e "$root/.git" ]; then
-    git -C "$root" archive -o "$source" HEAD
-else
-    tar -C "$root" -cf "$source" --exclude=target .
-fi
-ssh "$host" 'rm -rf mutfork-live/src && mkdir -p mutfork-live/src && tar -x -C mutfork-live/src' <"$source"
+tar -C "$root" --exclude=target -cf "$source" Cargo.toml Cargo.lock rust-toolchain.toml \
+    src guest tests examples scripts ops/live.sh ops/cluster.toml
+echo "commit $(git -C "$root" describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)," \
+    "sources $(cksum <"$source" | cut -d " " -f 1)"
+ssh "$host" "$undo; rm -rf mutfork-live/src && mkdir -p mutfork-live/src && tar -x -C mutfork-live/src" <"$source"
 ssh "$host" sh -s -- "$at" >"$work/service.toml" <<'HOST'
 set -eu
 exec 3>&1 >&2
@@ -74,14 +86,20 @@ if ! echo "$sum  crane.tar.gz" | sha256sum -c --quiet 2>/dev/null; then
 fi
 tar -xzf crane.tar.gz crane
 mkdir -p registry
-sudo systemctl stop mutfork-registry 2>/dev/null || true
+# Each line takes back one change, and is there before the change is.
+undoing() { echo "$* || true" >>undo.sh; }
+undoing sudo systemctl stop mutfork-registry
 sudo systemd-run --quiet --collect --unit mutfork-registry --uid "$(id -u)" \
     "$PWD/crane" registry serve --address "$at:5017" --disk "$PWD/registry"
 
 # Docker's firewall drops what the machines send to the internet, which they
 # install packages from.
 if sudo iptables -n -L DOCKER-USER >/dev/null 2>&1; then
-    allow() { sudo iptables -C DOCKER-USER "$@" 2>/dev/null || sudo iptables -I DOCKER-USER "$@"; }
+    allow() {
+        if sudo iptables -C DOCKER-USER "$@" 2>/dev/null; then return; fi
+        undoing sudo iptables -D DOCKER-USER "$@"
+        sudo iptables -I DOCKER-USER "$@"
+    }
     allow -s 10.64.0.0/10 -j ACCEPT
     allow -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 fi
@@ -124,6 +142,7 @@ fi
 
 say "Test it on the host. This goes on there if the connection breaks: ~/mutfork-live/run.log"
 ssh "$host" 'cat >mutfork-live/run.sh' <<'HOST'
+trap 'sh ~/mutfork-live/undo.sh; rm -f ~/mutfork-live/undo.sh' EXIT
 cd ~/mutfork-live/src
 PATH=$HOME/.cargo/bin:$PATH
 export CARGO_TARGET_DIR="$HOME/mutfork-live/target" VIRTAX_API="$1"
@@ -139,11 +158,11 @@ compare() {
 }
 compare parity --at 4 --trials 1
 [ -n "$quick" ] || compare bench
-sudo systemctl stop mutfork-registry
 echo $status >"$out/status"
 HOST
 quoted() { printf "'%s' " "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
 arguments="$(quoted "$at")$(quoted "${QUICK:-}")$(quoted "${BENCH:-}")$(quoted "${NOTE:-}")"
+handed_over=1
 ssh "$host" "cd mutfork-live && { nohup sh run.sh $arguments >run.log 2>&1 </dev/null & tail -n +1 -f --pid=\$! run.log; }"
 
 mkdir -p "$results"
