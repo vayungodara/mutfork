@@ -218,6 +218,7 @@ fn measure(vx: &dyn Virtax, config: &Config, archive: &[u8], mutants: &[Mutant])
         control,
         tested,
         wall,
+        trunk: None,
         first_queries: template.probe()?,
         leaked: None,
         baseline: None,

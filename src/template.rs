@@ -168,6 +168,7 @@ pub(crate) fn measure(
         control,
         tested,
         wall,
+        trunk: None,
         first_queries,
         leaked: None,
         baseline: None,

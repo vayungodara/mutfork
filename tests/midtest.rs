@@ -124,6 +124,9 @@ fn every_way_to_a_verdict_is_told_apart() {
     assert_eq!(report.json()["run"]["engine"], "midtest");
     assert_eq!(report.json()["mutants"][2]["how"], "no difference");
     assert_eq!(report.activations().map(|latency| latency.count), Some(3));
+    let trunk = report.trunk.expect("the trunk ended");
+    let last = &report.tested[3].timing;
+    assert!(last.started < trunk && trunk <= report.wall, "{trunk:?}");
     assert!(report.is_clean());
 }
 

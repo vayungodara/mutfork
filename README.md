@@ -307,7 +307,7 @@ The summary is always printed. `--json PATH` and `--html PATH` write the whole r
 | `fork_latency` | `p50_ms`, `p95_ms`, `max_ms` and `mean_ms`, from asking for the disk copy until the fork runs |
 | `copy_latency` | The same for `pg-template`, which makes a copy of the database and no fork |
 | `capture_latency`, `activation_latency` | The same for `midtest`: how long it took to take a point, for which the tests stand still, and how long until the fork's tests went on as the mutant |
-| `timing` | `wall_ms`; `speedup`, the wall clock of the `--baseline` run divided by it, or `null` without one; `sequential_ms`, the mutants' own times added up; and `in_flight`, how many were under way at once on average |
+| `timing` | `wall_ms`; `speedup`, the wall clock of the `--baseline` run divided by it, or `null` without one; `trunk_ms`, how long the one run of the tests took that `midtest` forks from; `sequential_ms`, the mutants' own times added up; and `in_flight`, how many were under way at once on average |
 | `survivors` | Each surviving mutant with the line before and after, and three lines around it |
 | `mutants` | Each mutant with its outcome, the tests that failed, and the time of each step |
 

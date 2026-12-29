@@ -94,7 +94,7 @@ pub(crate) fn measure(vx: &dyn Virtax, config: &Config, project: &Project) -> Re
         first: Instant::now(),
         ..engine
     };
-    engine.test_all(agent, &alone, timeout)?;
+    let trunk = engine.test_all(agent, &alone, timeout)?;
     let wall = engine.first.elapsed();
     let first_queries = template.probe()?;
     let tested = engine.tested.into_inner().expect("lock poisoned");
@@ -107,6 +107,7 @@ pub(crate) fn measure(vx: &dyn Virtax, config: &Config, project: &Project) -> Re
         control,
         tested: tested.into_values().collect(),
         wall,
+        trunk: Some(trunk),
         first_queries,
         leaked: None,
         baseline: None,
@@ -277,9 +278,15 @@ impl Engine<'_> {
     }
 
     /// Runs the trunk to its end with a fork at each mutant, and beside it, as
-    /// far as there are slots, the mutants that need a build of their own.
-    fn test_all(&self, trunk: Agent, alone: &BTreeSet<usize>, timeout: Duration) -> Result<()> {
-        thread::scope(|scope| {
+    /// far as there are slots, the mutants that need a build of their own. Gives how
+    /// long the trunk took, all the time it stood still included.
+    fn test_all(
+        &self,
+        trunk: Agent,
+        alone: &BTreeSet<usize>,
+        timeout: Duration,
+    ) -> Result<Duration> {
+        let took = thread::scope(|scope| {
             scope.spawn(move || {
                 for &mutant in alone {
                     let slot = self.slots.take();
@@ -294,7 +301,9 @@ impl Engine<'_> {
                 let started = Instant::now();
                 loop {
                     match trunk.next(BUILD_LIMIT)?.0 {
-                        Happened::Exited(Exited { code: 0, .. }) => return Ok(()),
+                        Happened::Exited(Exited { code: 0, .. }) => {
+                            return Ok(self.first.elapsed());
+                        }
                         Happened::Exited(Exited { output, .. }) => bail!(
                             "the tests passed without a mutation once, and then did not:\n{}",
                             tail(&output)
@@ -335,7 +344,7 @@ impl Engine<'_> {
             ended
         })?;
         if self.stopped() {
-            return Ok(());
+            return Ok(took);
         }
         let all = 1..=self.mutants.len();
         let never: Vec<usize> = {
@@ -353,7 +362,7 @@ impl Engine<'_> {
             });
             self.note(number, 0, How::Trunk, timing, judged);
         }
-        Ok(())
+        Ok(took)
     }
 
     fn stopped(&self) -> bool {

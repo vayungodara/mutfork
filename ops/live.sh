@@ -11,10 +11,10 @@
 # builds and runs everything. RESULTS, ./live-results unless given, is made for the
 # reports and must not exist yet: those of an earlier run would pass for this one's.
 #
-#   QUICK=1     only the live tests and one run of each engine at -j 4, which leaves out
-#               the 175 runs that take hours
+#   QUICK=1     only the live tests, one `mutfork run` and one run of each engine at -j 4,
+#               which leaves out the 175 runs that take hours
 #   FRESH=1     there is no cluster yet: make it, and put its key on the host
-#   BENCH="..." options for every `mutfork bench`, such as "--memory 1G --timeout 60"
+#   BENCH="..." settings for every run but the live tests, such as "--memory 1G --timeout 60"
 #   NOTE="..."  what the host is, for the tables
 #
 # What it changes: cluster.toml gets the release and the guest service, and the file
@@ -195,12 +195,18 @@ cd ~/mutfork-live/src
 trap 'exit 1' INT TERM
 status=0
 VIRTAX_API_KEY=$(cat "$key") cargo test --release --locked --test live_virtax -- --ignored || status=1
-# $bench is many words.
+# $bench is many words, here and below.
 compare() {
     to=$1
     shift
     scripts/bench_compare.sh "$out/$to" --api-key-file "$key" --note "$note" $bench "$@" || status=1
 }
+# One run as anybody would make it, with what it prints and its page.
+mkdir "$out/run"
+"$CARGO_TARGET_DIR/release/mutfork" run examples/postgres-settlement --engine midtest -j 4 \
+    $bench --api-key-file "$key" --json "$out/run/settlement.json" --html "$out/run/settlement.html" \
+    >"$out/run/settlement.log" 2>&1 || status=1
+cat "$out/run/settlement.log"
 compare parity --at 4 --trials 1
 if [ -z "$quick" ]; then
     compare bench

@@ -131,6 +131,9 @@ pub struct Report {
     pub tested: Vec<Tested>,
     /// All mutants, from the first fork to the last removal.
     pub wall: Duration,
+    /// The one run of the tests that `midtest` forks from, from the same start until
+    /// they had passed, all the time they stood still included.
+    pub trunk: Option<Duration>,
     /// From asking for a fork until the database in it answered a query, for the
     /// forks made after the mutants to time just that.
     pub first_queries: Vec<Duration>,
@@ -323,6 +326,7 @@ impl Report {
             "first_query_latency": Latency::of(self.first_queries.clone()).as_ref().map(latency_json),
             "timing": {
                 "wall_ms": millis(self.wall),
+                "trunk_ms": self.trunk.map(millis),
                 "sequential_ms": millis(self.sequential()),
                 "in_flight": round(self.in_flight(), 100.0),
                 "baseline_wall_ms": self.baseline.map(millis),
@@ -608,6 +612,7 @@ pub(crate) mod tests {
                 })
                 .collect(),
             wall: ms(2_500),
+            trunk: None,
             first_queries: vec![],
             leaked: Some(0),
             baseline: None,
@@ -694,7 +699,7 @@ pub(crate) mod tests {
         assert_eq!(
             json["timing"],
             json!({
-                "wall_ms": 2500.0, "sequential_ms": 5000.0, "in_flight": 2.0,
+                "wall_ms": 2500.0, "trunk_ms": null, "sequential_ms": 5000.0, "in_flight": 2.0,
                 "baseline_wall_ms": null, "speedup": null,
             })
         );

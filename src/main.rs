@@ -77,7 +77,7 @@ struct Bench {
     /// Forks made after each run to time the first answer of the --database
     #[arg(long, default_value_t = 10)]
     probes: usize,
-    /// The directory for bench.json, bench.md and the report of every run
+    /// The directory for bench.json, bench.md and the reports of every run
     #[arg(long, value_name = "PATH")]
     out: PathBuf,
     /// Where this runs and on what, for the reader of the tables
@@ -218,7 +218,8 @@ fn compare(bench: Bench) -> Result<ExitCode> {
         };
         let (engine, at, number) = (trial.engine.name(), trial.concurrency, trial.number);
         let path = runs.join(format!("{engine}-j{at}-{number}.json"));
-        write(&path, &format!("{:#}\n", report.json()))
+        write(&path, &format!("{:#}\n", report.json()))?;
+        write(&path.with_extension("html"), &html::page(report))
     })?;
     let summary = Summary {
         trials: &trials,
