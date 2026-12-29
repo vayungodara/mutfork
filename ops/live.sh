@@ -21,7 +21,8 @@
 # its only worker while machines are on it. Then nothing has changed on the cluster:
 # stop them, or remove those you no longer need, and run this again. While it runs the
 # host also has a registry on port 5017 and, if it has Docker, two firewall rules that
-# let the machines reach the internet. Both are gone at the end, however it comes.
+# let the machines reach the internet. Both are gone at the end, however it comes, and
+# after a day at the latest. A second run is refused while one is on the host.
 set -eu
 cluster=${1:?usage: ops/live.sh path/to/cluster.toml [RESULTS]}
 results=${2:-live-results}
@@ -62,32 +63,35 @@ say "Send the source to the host, build it there and offer the guest service's i
 source=$work/source.tar
 paths="Cargo.toml Cargo.lock rust-toolchain.toml src guest tests examples scripts ops/live.sh ops/cluster.toml"
 # $paths is many words.
+pack() { tar -C "$root" --exclude=target --exclude=.git --exclude='.env*' --exclude=.virtax-state -cf "$source" "$@"; }
 if [ -e "$root/.git" ]; then
-    (cd "$root" && git ls-files -z -- $paths | tar --null -T - -cf "$source")
+    git -C "$root" ls-files -z -- $paths >"$work/files"
+    pack --no-recursion --null -T "$work/files"
 else
-    tar -C "$root" --exclude=target -cf "$source" $paths
+    pack $paths
 fi
 echo "commit $(git -C "$root" describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)," \
     "sources $(cksum <"$source" | cut -d " " -f 1), run $id"
+# One run at a time has the host, until all it changed there is undone.
+ssh "$host" 'mkdir -p mutfork-live && mkdir mutfork-live/lock' || fail "$host does not answer, or another run has it: \
+see mutfork-live/run.log there. After one that was cut off, run \`sh mutfork-live/undo.sh\` there."
+to_undo=1
 # Does what each line of `undo` says. One that fails stays there, for another time.
-ssh "$host" 'mkdir -p mutfork-live && cat >mutfork-live/undo.sh' <<'HOST'
-cd ~/mutfork-live && [ -s undo ] || exit 0
+ssh "$host" 'cat >mutfork-live/undo.sh' <<'HOST'
+cd ~/mutfork-live || exit 1
+touch undo
 while IFS= read -r line; do
     sh -c "$line" </dev/null >&2 || printf '%s\n' "$line"
 done <undo >undo.left
 mv undo.left undo
-[ ! -s undo ]
+[ ! -s undo ] && rmdir lock
 HOST
-ssh "$host" '! kill -0 "$(cat mutfork-live/pid 2>/dev/null)" 2>/dev/null' ||
-    fail "an earlier run of this goes on at $host, or it does not answer: see mutfork-live/run.log there"
-to_undo=1
 # -m: with the time they arrive, or cargo could take an older build there for theirs.
-ssh "$host" 'sh mutfork-live/undo.sh && rm -rf mutfork-live/src && mkdir mutfork-live/src &&
-    tar -x -m -C mutfork-live/src' <"$source"
-ssh "$host" sh -s -- "$at" >"$work/service.toml" <<'HOST'
+ssh "$host" 'rm -rf mutfork-live/src && mkdir mutfork-live/src && tar -x -m -C mutfork-live/src' <"$source"
+ssh "$host" sh -s -- "$at" "$id" >"$work/service.toml" <<'HOST'
 set -eu
 exec 3>&1 >&2
-at=$1
+at=$1 registry=mutfork-registry-$2
 cd ~/mutfork-live
 PATH=$HOME/.cargo/bin:$PATH
 command -v rustup >/dev/null || { echo "the host has no rustup: see https://rustup.rs"; exit 1; }
@@ -107,18 +111,22 @@ if ! echo "$sum  crane.tar.gz" | sha256sum -c --quiet 2>/dev/null; then
 fi
 tar -xzf crane.tar.gz crane
 mkdir -p registry
-# Each line takes back one change if it is there, and is written before the change is made.
-undoing() { echo "sudo -n true && { ! $1 || $2; }" >>undo; }
-undoing "systemctl is-active --quiet mutfork-registry" "sudo systemctl stop mutfork-registry"
-sudo systemd-run --quiet --collect --unit mutfork-registry --uid "$(id -u)" \
+# Each line takes back one change, and is written before the change is made. It looks for
+# it first: the exit codes in the middle say that it is not there, any other but 0 that
+# nobody knows.
+undoing() { echo "sudo -n true || exit 1; $1; case \$? in 0) $3 ;; $2) ;; *) exit 1 ;; esac" >>undo; }
+undoing "systemctl is-active --quiet $registry" "3|4" "sudo -n systemctl stop $registry"
+sudo systemd-run --quiet --collect --unit "$registry" --uid "$(id -u)" \
     "$PWD/crane" registry serve --address "$at:5017" --disk "$PWD/registry"
+sleep 1
+systemctl is-active --quiet "$registry" || { echo "no registry can run on $at:5017: is the port taken?"; exit 1; }
 
 # Docker's firewall drops what the machines send to the internet, which they
 # install packages from.
 if sudo iptables -w -n -L DOCKER-USER >/dev/null 2>&1; then
     allow() {
         if sudo iptables -w -C DOCKER-USER "$@" 2>/dev/null; then return; fi
-        undoing "sudo iptables -w -C DOCKER-USER $* 2>/dev/null" "sudo iptables -w -D DOCKER-USER $*"
+        undoing "sudo -n iptables -w -C DOCKER-USER $* 2>/dev/null" 1 "sudo -n iptables -w -D DOCKER-USER $*"
         sudo iptables -w -I DOCKER-USER "$@"
     }
     allow -s 10.64.0.0/10 -j ACCEPT
@@ -163,16 +171,20 @@ fi
 
 say "Test it on the host"
 ssh "$host" 'cat >mutfork-live/run.sh' <<'HOST'
+# Outlives the tests, even those that hang and are killed after a day.
 cd ~/mutfork-live
-trap 'sh ~/mutfork-live/undo.sh; rm ~/mutfork-live/pid' EXIT
-trap 'exit 143' INT TERM
+trap 'sh undo.sh' EXIT
+# Not ignored, which the tests would take over.
+trap : HUP INT TERM
+mkdir results
+echo "$1 $$" >started.new && mv started.new started
+timeout -k 10m 24h sh tests.sh "$@"
+HOST
+ssh "$host" 'cat >mutfork-live/tests.sh' <<'HOST'
 PATH=$HOME/.cargo/bin:$PATH
 export CARGO_TARGET_DIR="$HOME/mutfork-live/target" VIRTAX_API="$2"
 id=$1 quick=$3 bench=$4 note=$5 key=$HOME/.config/virtax/api-key out=$HOME/mutfork-live/results
-mkdir "$out"
-echo $$ >pid
-echo "$id" >started
-cd src
+cd ~/mutfork-live/src
 status=0
 VIRTAX_API_KEY=$(cat "$key") cargo test --release --locked --test live_virtax -- --ignored || status=1
 # $bench is many words.
@@ -187,11 +199,13 @@ echo "$id $status" >"$out/status"
 HOST
 quoted() { printf "'%s' " "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
 arguments="$(quoted "$id")$(quoted "$at")$(quoted "${QUICK:-}")$(quoted "${BENCH:-}")$(quoted "${NOTE:-}")"
-# A run that hangs ends after a day, and then undoes what is undone at its end.
 pid=$(ssh "$host" "cd mutfork-live && rm -rf results started && {
-        nohup timeout -k 10m 24h sh run.sh $arguments >run.log 2>&1 </dev/null &
+        nohup sh run.sh $arguments >run.log 2>&1 </dev/null &
     } && for second in 1 2 3 4 5 6 7 8 9 10; do
-        [ \"\$(cat started 2>/dev/null)\" != $id ] || exec cat pid
+        if { read -r started pid <started; } 2>/dev/null && [ \"\$started\" = $id ]; then
+            echo \"\$pid\"
+            exit 0
+        fi
         sleep 1
     done; cat run.log >&2; exit 1") || fail "the tests did not start on the host"
 to_undo=
