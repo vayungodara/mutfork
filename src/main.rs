@@ -2,15 +2,17 @@
 
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use mutfork::bench::{self, Plan, Summary};
 use mutfork::project::Project;
-use mutfork::runner::Engine;
+use mutfork::runner::{Engine, STACK};
 use mutfork::sdk::SdkVirtax;
 use mutfork::settings::Settings;
 use mutfork::{html, runner};
@@ -133,6 +135,11 @@ impl Cluster {
 }
 
 fn main() -> Result<ExitCode> {
+    let all = thread::Builder::new().stack_size(STACK).spawn(command)?;
+    all.join().unwrap_or_else(|panic| resume_unwind(panic))
+}
+
+fn command() -> Result<ExitCode> {
     match Cli::parse().command {
         Sub::Run(run) => {
             // Now, and not after minutes of work that would be lost.

@@ -105,6 +105,24 @@ fn crates_without_std_and_linked_files_are_left_as_they_are() {
     fs::remove_dir_all(root).expect("they are removed");
 }
 
+/// The compiler takes this, so the tool has to.
+#[test]
+fn deeply_nested_source_is_read() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("schemata-deep");
+    fs::create_dir_all(root.join("src")).expect("it is made");
+    let (open, close) = ("(".repeat(1024), ")".repeat(1024));
+    let text = format!("pub fn f() -> i32 {{ {open}2 + 1{close} }}\n");
+    fs::write(root.join("src/lib.rs"), text).expect("it is written");
+    let ran = Command::new(env!("CARGO_BIN_EXE_mutfork"))
+        .arg("mutants")
+        .arg(&root)
+        .output()
+        .expect("it runs");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(said.ends_with("\n1 mutants\n"), "{ran:?}");
+    fs::remove_dir_all(root).expect("it is removed");
+}
+
 #[test]
 fn a_mutant_switched_on_is_the_same_as_the_changed_source() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("schemata");

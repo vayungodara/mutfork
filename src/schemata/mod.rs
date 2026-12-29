@@ -12,13 +12,14 @@ use std::ops::{Range, RangeInclusive};
 use std::thread;
 
 use anyhow::{Context, Result};
-use proc_macro2::Span;
+use proc_macro2::{Span, TokenStream};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Arm, BinOp, Block, Expr, ExprBinary, ExprConst, ExprLit, ExprRepeat, ExprUnary,
-    GenericArgument, ImplItemConst, ImplItemFn, ItemConst, ItemFn, ItemStatic, Lit, Signature,
-    Stmt, TraitItemConst, TraitItemFn, TypeArray, UnOp, Variant,
+    Arm, BinOp, Block, Expr, ExprBinary, ExprConst, ExprField, ExprIndex, ExprLet, ExprLit,
+    ExprMatch, ExprMethodCall, ExprRawAddr, ExprReference, ExprRepeat, ExprUnary, GenericArgument,
+    ImplItemConst, ImplItemFn, ItemConst, ItemFn, ItemStatic, Lit, Local, Pat, Signature, Stmt,
+    TraitItemConst, TraitItemFn, TypeArray, UnOp, Variant,
 };
 
 use crate::mutate::{self, Mutant};
@@ -58,6 +59,7 @@ struct Site {
     open: String,
     operator: Range<usize>,
     between: String,
+    close: String,
     /// The whole expression, operands and all.
     whole: Range<usize>,
 }
@@ -260,7 +262,7 @@ fn switched(text: &str, sites: &[Site]) -> String {
     for site in sites {
         let Range { start, end } = site.whole;
         let length = isize::try_from(end - start).expect("no file is that long");
-        edits.push((end, 0, length, end..end, ")"));
+        edits.push((end, 0, length, end..end, &site.close));
         edits.push((start, 1, -length, start..start, &site.open));
         let operator = site.operator.clone();
         edits.push((operator.start, 2, 0, operator, &site.between));
@@ -292,6 +294,7 @@ fn sites(file: &str, text: &str, mut places: Places) -> Result<Vec<Site>> {
     let mut finder = Finder {
         places,
         standing_alone: BTreeSet::new(),
+        places_kept: BTreeSet::new(),
         sites: Vec::new(),
     };
     finder.visit_file(&parsed);
@@ -379,6 +382,9 @@ struct Finder<'a> {
     places: Places<'a>,
     /// Where the operators are that a whole statement or arm is for.
     standing_alone: BTreeSet<usize>,
+    /// Where each `!` is without which something else would be borrowed: `&mut !a` is of
+    /// a new value, and `&mut a` is not.
+    places_kept: BTreeSet<usize>,
     sites: Vec<Site>,
 }
 
@@ -392,23 +398,67 @@ impl Finder<'_> {
         kind: &str,
         between: String,
     ) {
-        let Some(&(mutant, _)) = self.places.get(&operator.start) else {
+        let Some(&(number, mutant)) = self.places.get(&operator.start) else {
             return;
         };
+        let close = match kind {
+            "compute" | "compute_plain" | "negate" => match alone(mutant, &whole) {
+                Some(text) => format!(", {text})"),
+                None => return,
+            },
+            _ => ")".to_owned(),
+        };
         self.sites.push(Site {
-            mutant,
+            mutant: number,
             lines,
-            open: format!("crate::__mutfork::{kind}!({mutant}, "),
+            open: format!("crate::__mutfork::{kind}!({number}, "),
             operator,
             between,
+            close,
             whole,
         });
+    }
+
+    /// Notes that this expression is used where it is, if it is one.
+    fn keep_place(&mut self, mut expr: &Expr) {
+        while let Expr::Paren(inner) = expr {
+            expr = &inner.expr;
+        }
+        if let Expr::Unary(ExprUnary {
+            op: UnOp::Not(not), ..
+        }) = expr
+        {
+            self.places_kept.insert(not.span().byte_range().start);
+        }
     }
 
     fn function(&mut self, signature: &Signature, body: &Block) {
         if signature.constness.is_none() {
             self.visit_block(body);
         }
+    }
+}
+
+/// What the mutant has in the place of this expression, on one line so that all others
+/// keep their numbers. `None` if it cannot be on one.
+fn alone(mutant: &Mutant, whole: &Range<usize>) -> Option<String> {
+    let end = whole.end + mutant.replacement.len() - mutant.original.len();
+    let tokens: TokenStream = mutant.mutated()[whole.start..end].parse().ok()?;
+    let text = tokens.to_string();
+    (!text.contains('\n')).then_some(text)
+}
+
+/// Whether nothing that this makes on its way has to stay for longer than it takes.
+fn is_plain(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(_) | Expr::Path(_) => true,
+        Expr::Paren(inner) => is_plain(&inner.expr),
+        Expr::Unary(inner) => is_plain(&inner.expr),
+        Expr::Cast(inner) => is_plain(&inner.expr),
+        Expr::Field(inner) => is_plain(&inner.base),
+        Expr::Index(inner) => is_plain(&inner.expr) && is_plain(&inner.index),
+        Expr::Binary(inner) => is_plain(&inner.left) && is_plain(&inner.right),
+        _ => false,
     }
 }
 
@@ -459,13 +509,19 @@ impl<'ast> Visit<'ast> for Finder<'_> {
             let whole = left.byte_range().start..right.byte_range().end;
             let lines = left.start().line..=right.end().line;
             let between = format!(", {original} {replacement},");
+            let kind = match kind {
+                "compute" if is_plain(&node.left) && is_plain(&node.right) => "compute_plain",
+                _ => kind,
+            };
             self.add(operator, whole, lines, kind, between);
         }
         visit::visit_expr_binary(self, node);
     }
 
     fn visit_expr_unary(&mut self, node: &'ast ExprUnary) {
-        if let UnOp::Not(not) = &node.op {
+        if let UnOp::Not(not) = &node.op
+            && !self.places_kept.contains(&not.span().byte_range().start)
+        {
             let operand = node.expr.span();
             let operator = not.span().byte_range();
             let whole = operator.start..operand.byte_range().end;
@@ -488,6 +544,55 @@ impl<'ast> Visit<'ast> for Finder<'_> {
                 between,
             );
         }
+    }
+
+    fn visit_expr_reference(&mut self, node: &'ast ExprReference) {
+        self.keep_place(&node.expr);
+        visit::visit_expr_reference(self, node);
+    }
+
+    fn visit_expr_raw_addr(&mut self, node: &'ast ExprRawAddr) {
+        self.keep_place(&node.expr);
+        visit::visit_expr_raw_addr(self, node);
+    }
+
+    // Whether a method borrows it is not to be seen here, nor whether a pattern does.
+    fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
+        self.keep_place(&node.receiver);
+        visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_field(&mut self, node: &'ast ExprField) {
+        self.keep_place(&node.base);
+        visit::visit_expr_field(self, node);
+    }
+
+    fn visit_expr_index(&mut self, node: &'ast ExprIndex) {
+        self.keep_place(&node.expr);
+        visit::visit_expr_index(self, node);
+    }
+
+    fn visit_expr_match(&mut self, node: &'ast ExprMatch) {
+        self.keep_place(&node.expr);
+        visit::visit_expr_match(self, node);
+    }
+
+    fn visit_expr_let(&mut self, node: &'ast ExprLet) {
+        self.keep_place(&node.expr);
+        visit::visit_expr_let(self, node);
+    }
+
+    fn visit_local(&mut self, node: &'ast Local) {
+        let pattern = match &node.pat {
+            Pat::Type(typed) => &*typed.pat,
+            pattern => pattern,
+        };
+        if let Some(init) = &node.init
+            && !matches!(pattern, Pat::Ident(name) if name.by_ref.is_none())
+        {
+            self.keep_place(&init.expr);
+        }
+        visit::visit_local(self, node);
     }
 
     fn visit_stmt(&mut self, node: &'ast Stmt) {
@@ -576,6 +681,13 @@ mod tests {
             ("a += 1;", 0),
             ("match a { _ => a += 1, }", 0),
             ("b = (a += 1, 2);", 1),
+            ("let b = &mut !(a);", 1),
+            ("let b = &(a, !b);", 0),
+            ("(!a).then(b);", 1),
+            ("match !a { _ => {} }", 1),
+            ("let ref b = !a;", 1),
+            ("let b: bool = !a;", 0),
+            ("a + \"1\n\";", 1),
         ] {
             assert_eq!(alone(body), count, "{body}");
         }

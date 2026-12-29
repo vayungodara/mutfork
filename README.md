@@ -305,6 +305,8 @@ timeout = 5
 
 **Concurrency.** `-j N` is how many forks run at the same time: 4 unless given. Start with the host's vCPUs divided by `--cpus`, which is 4 on the host above.
 
+**Source that reads itself.** With `midtest` the tests run on source that has switches in it, on the same lines but not in the same columns. A project that looks at its own text, with `column!()`, `include_str!` or a build script, sees them and may come to another verdict. So may one whose own cargo settings replace both compiler wrappers, which are what keeps lints at warnings. `legacy` builds every mutant from its plain text.
+
 ### Mutations
 
 | Code | Becomes |
@@ -343,7 +345,7 @@ The `if` of a match arm is mutated too. Types, patterns, attributes, code inside
 | `ops/`, `scripts/` | A cluster file to fill in, the live proof with one command, and the comparison of the engines |
 | `docs/` | The showcase page, with its demo and copies of the reports in `benchmarks/` |
 
-`cargo test --workspace` runs 98 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
+`cargo test --workspace` runs 99 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
 
 Seven more are ignored unless you ask for them, and the first lines of each file say how. `tests/postgres_orders.rs` and `tests/postgres_settlement.rs` do the same on a real PostgreSQL server, and CI runs them on every push. `tests/live_virtax.rs` asks a real cluster whether it does what mutfork relies on.
 

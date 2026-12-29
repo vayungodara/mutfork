@@ -115,11 +115,29 @@ macro_rules! compare {
     };
 }
 
-macro_rules! compute {
-    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {
-        match ($a, $b) {
-            (a, b) => if $crate::__mutfork::hit($mutant) { a $to b } else { a $from b },
+/// Never runs. A mutant has to be a program by itself, and beside the original the
+/// compiler may know types that the mutant alone leaves open.
+macro_rules! alone {
+    ($alone:expr) => {
+        if false {
+            let _ = $alone;
+            loop {}
         }
+    };
+}
+
+macro_rules! compute {
+    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr, $alone:expr) => {
+        match ($crate::__mutfork::alone!($alone), $a, $b) {
+            (_, a, b) => if $crate::__mutfork::hit($mutant) { a $to b } else { a $from b },
+        }
+    };
+}
+
+/// Where nothing is borrowed for longer than this, the mutant is its own text.
+macro_rules! compute_plain {
+    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr, $alone:expr) => {
+        if $crate::__mutfork::hit($mutant) { $alone } else { $a $from $b }
     };
 }
 
@@ -141,9 +159,9 @@ macro_rules! decide {
 }
 
 macro_rules! negate {
-    ($mutant:literal, $a:expr) => {
-        match $a {
-            a => if $crate::__mutfork::hit($mutant) { a } else { !a },
+    ($mutant:literal, $a:expr, $alone:expr) => {
+        match ($crate::__mutfork::alone!($alone), $a) {
+            (_, a) => if $crate::__mutfork::hit($mutant) { a } else { !a },
         }
     };
 }
@@ -154,4 +172,4 @@ macro_rules! literal {
     };
 }
 
-pub(crate) use {assign, compare, compute, decide, literal, negate};
+pub(crate) use {alone, assign, compare, compute, compute_plain, decide, literal, negate};

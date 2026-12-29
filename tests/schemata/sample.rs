@@ -6,11 +6,37 @@ use std::fmt::Debug;
 use std::ops::{Add, AddAssign, Not, Sub, SubAssign};
 use std::panic::catch_unwind;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const LIMIT: usize = 2 + 1;
 static FLAG: bool = !false;
 const fn doubled(n: usize) -> usize {
     n * 2
+}
+
+/// Less of it can be taken away than added.
+#[derive(Clone, Copy)]
+struct Odd;
+
+impl Add<u8> for Odd {
+    type Output = usize;
+    fn add(self, _: u8) -> usize {
+        1
+    }
+}
+
+impl Sub<u8> for Odd {
+    type Output = usize;
+    fn sub(self, _: u8) -> usize {
+        2
+    }
+}
+
+impl Sub<i32> for Odd {
+    type Output = usize;
+    fn sub(self, _: i32) -> usize {
+        0
+    }
 }
 
 /// Says that it was reached, and gives the value on.
@@ -148,6 +174,17 @@ fn known(a: u8, b: u32) -> (i32, i32, u8, bool) {
     (last, i32::from(!one + 127), a << (6 + 2 - 1), b > 0 && !(b == 3))
 }
 
+/// Without the `+`, the compiler does not know what `into` makes in the first, and takes
+/// another number for the second. Without the `!`, the last is of `value` itself.
+fn inferred(at: Instant, more: Duration, mut value: bool) -> (Duration, i32, bool, bool) {
+    let later = at + more.into();
+    let slot = &mut !(value);
+    *slot = true;
+    let same = (!value).clone();
+    let taken = [7, 8, 9][Odd + 1];
+    (later.duration_since(at), taken, value, same)
+}
+
 fn borrowed(values: &Mutex<Vec<i32>>, cell: &RefCell<i32>) -> bool {
     if values.lock().unwrap().len() > 2 && *cell.borrow() < 9 {
         *cell.borrow_mut() += 1;
@@ -249,6 +286,9 @@ fn main() {
     shown("nested", || nested(&RefCell::new(4)));
     shown("unspaced", || (unspaced(3, &4), unspaced(4, &4)));
     shown("known", || (known(1, 0), known(3, 3)));
+    shown("inferred", || {
+        inferred(Instant::now(), Duration::from_secs(2), false)
+    });
     shown("borrowed", || {
         let (values, cell) = (Mutex::new(vec![1, 2, 3]), RefCell::new(8));
         let first = borrowed(&values, &cell);

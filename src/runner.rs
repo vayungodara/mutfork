@@ -503,9 +503,9 @@ impl Drop for Lease<'_> {
     }
 }
 
-/// How much stack a worker has, some of which read source files: the main thread's 8 MiB
-/// on Linux, and more for what is nested deeper than there.
-const STACK: usize = 32 << 20;
+/// How much stack a thread needs that reads source files, which are read as deep as they
+/// are nested: more than the main thread's 8 MiB on Linux.
+pub const STACK: usize = 32 << 20;
 
 /// Does something `count` times, as often at once as there are workers, and gives
 /// what came of it in order, or the first failure.
