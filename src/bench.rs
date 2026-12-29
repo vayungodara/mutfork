@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
-use crate::report::{Latency, Outcome, Report, Timing, human, latency_json, millis};
+use crate::report::{Latency, Outcome, Report, Timing, counted, human, latency_json, millis};
 use crate::runner::{self, Config, Engine};
 use crate::virtax::Virtax;
 
@@ -31,6 +31,8 @@ pub struct Trial {
     pub number: usize,
     /// What came of it, or why nothing did.
     pub report: Result<Report, String>,
+    /// How many things it left on the cluster, or `None` when that is not certain.
+    pub left: Option<usize>,
 }
 
 /// Runs all of the plan, and gives each run to `each` as soon as it has ended.
@@ -65,14 +67,21 @@ pub fn run(
                 };
                 let report = runner::run(vx, root, &config);
                 ensure!(!vx.interrupted(), "interrupted after {} runs", number - 1);
-                if let Err(error) = &report {
-                    eprintln!("this run failed: {error:#}");
-                }
+                let left = match &report {
+                    Ok(report) => report.leaked,
+                    Err(error) => {
+                        eprintln!("this run failed: {error:#}");
+                        // One that may still appear is not nothing.
+                        let certain = vx.unanswered().is_empty();
+                        runner::left(vx, &config.run).filter(|_| certain)
+                    }
+                };
                 let trial = Trial {
                     engine,
                     concurrency,
                     number: round + 1,
                     report: report.map_err(|error| format!("{error:#}")),
+                    left,
                 };
                 each(&trial)?;
                 trials.push(trial);
@@ -129,6 +138,12 @@ impl Spread {
 }
 
 impl Cell<'_> {
+    /// Whether each of its runs ended and tried every mutant. A run that did not has
+    /// done less, and its time is no time to compare.
+    fn is_whole(&self) -> bool {
+        self.failed == 0 && self.reports.iter().all(|report| report.errors() == 0)
+    }
+
     fn wall(&self) -> Option<Spread> {
         Spread::of(self.reports.iter().map(|report| report.wall))
     }
@@ -207,21 +222,31 @@ impl Summary<'_> {
         trials.filter_map(|trial| Some((trial, trial.report.as_ref().ok()?)))
     }
 
-    /// The run whose verdicts all others have to come to: the first one of the
-    /// engine that forks for whole runs.
-    fn reference(&self) -> Option<&Report> {
-        let mut reports = self.reports();
-        let legacy = reports.find(|(trial, _)| trial.engine == Engine::Legacy);
-        legacy.or_else(|| self.reports().next()).map(|(_, one)| one)
+    /// The run whose verdicts all others have to come to: the first one that tried
+    /// every mutant, of the engine that forks for whole runs if there is one.
+    fn reference(&self) -> Option<(&Trial, &Report)> {
+        self.reports()
+            .min_by_key(|(trial, report)| (report.errors() > 0, trial.engine != Engine::Legacy))
     }
 
-    /// Every verdict that is not that of the reference, in words.
+    /// Everything that is not as in the reference, in words.
     pub fn differences(&self) -> Vec<String> {
-        let Some(reference) = self.reference() else {
+        let Some((_, reference)) = self.reference() else {
             return Vec::new();
         };
+        let mutants = |report: &Report| -> Vec<String> {
+            let tested = report.tested.iter();
+            tested.map(|one| one.mutant.to_string()).collect()
+        };
+        let all = mutants(reference);
         let mut found = Vec::new();
         for (trial, report) in self.reports() {
+            if mutants(report) != all {
+                let engine = trial.engine.name();
+                let (at, number) = (trial.concurrency, trial.number);
+                found.push(format!("{engine} -j {at}, run {number}: other mutants"));
+                continue;
+            }
             for (one, meant) in report.tested.iter().zip(&reference.tested) {
                 if one.outcome != meant.outcome {
                     found.push(format!(
@@ -241,21 +266,23 @@ impl Summary<'_> {
 
     /// What all runs left on the cluster, or `None` when it did not always say.
     pub fn leaked(&self) -> Option<usize> {
-        self.reports().map(|(_, report)| report.leaked).sum()
+        self.trials.iter().map(|trial| trial.left).sum()
     }
 
-    /// Whether every run ended, came to the same verdicts and left nothing behind.
+    /// Whether every run tried every mutant, came to the same verdicts and left
+    /// nothing behind.
     pub fn is_clean(&self) -> bool {
-        let failed = self.trials.iter().any(|trial| trial.report.is_err());
-        !failed && self.differences().is_empty() && self.leaked() == Some(0)
+        let clean = |trial: &Trial| trial.report.as_ref().is_ok_and(Report::is_clean);
+        self.trials.iter().all(clean) && self.differences().is_empty()
     }
 
     /// How many times shorter this cell's median wall clock is than that of
-    /// another engine at the same concurrency.
+    /// another engine at the same concurrency, if all their runs were whole.
     fn speedup(cells: &[Cell], of: &Cell, over: Engine) -> Option<f64> {
         let other = cells
             .iter()
-            .find(|cell| (cell.engine, cell.concurrency) == (over, of.concurrency))?;
+            .find(|cell| (cell.engine, cell.concurrency) == (over, of.concurrency))
+            .filter(|cell| cell.is_whole() && of.is_whole())?;
         let (wall, other) = (of.wall()?.median, other.wall()?.median);
         Some(other.as_secs_f64() / wall.as_secs_f64())
     }
@@ -271,6 +298,11 @@ impl Summary<'_> {
                 "concurrency": cell.concurrency,
                 "runs": cell.reports.len(),
                 "failed_runs": cell.failed,
+                "untried_mutants": cell.reports.iter().map(|one| one.errors()).sum::<usize>(),
+                "vm": cell.reports.first().map(|one| json!({
+                    "cpus": one.config.cpus,
+                    "memory": one.config.memory,
+                })),
                 "wall": cell.wall().map(|wall| wall.json()),
                 "walls_ms": cell.reports.iter().map(|one| millis(one.wall)).collect::<Vec<_>>(),
                 "prepare": cell.prepared().map(|prepared| prepared.json()),
@@ -284,7 +316,7 @@ impl Summary<'_> {
                 "mutant_time": latency(cell.mutants()),
             })
         });
-        let first = self.reference();
+        let first = self.reference().map(|(_, report)| report);
         json!({
             "schema": 1,
             "mutfork": env!("CARGO_PKG_VERSION"),
@@ -292,11 +324,7 @@ impl Summary<'_> {
             "note": self.note,
             "project": first.map(|report| &report.project),
             "mutants": first.map(|report| report.tested.len()),
-            "vm": first.map(|report| json!({
-                "image": report.config.image,
-                "cpus": report.config.cpus,
-                "memory": report.config.memory,
-            })),
+            "image": first.map(|report| &report.config.image),
             "clean": self.is_clean(),
             "leaked": self.leaked(),
             "different_verdicts": self.differences(),
@@ -309,17 +337,15 @@ impl Summary<'_> {
         let cells = self.cells();
         let mut text = String::new();
         let mut line = |what: &str| writeln!(text, "{what}").expect("a String takes it");
-        let Some(first) = self.reference() else {
+        let Some((reference, first)) = self.reference() else {
             return "No run came to an end.\n".to_owned();
         };
         line(&format!("# {}: engines compared", first.project));
         line("");
         line(&format!(
-            "{} mutants on Virtax build {}, each VM with {} processors and {} of memory.{}{}",
+            "{} mutants on Virtax build {}.{}{}",
             first.tested.len(),
             self.virtax,
-            first.config.cpus,
-            first.config.memory,
             if self.note.is_empty() { "" } else { " " },
             self.note
         ));
@@ -328,6 +354,7 @@ impl Summary<'_> {
         line("");
         line("All mutants, from the first one started to the last one removed. The VM that");
         line("they come from is prepared before. Median of the runs, with the least and the most.");
+        line("There is no comparison with runs that failed or left a mutant untried.");
         line("");
         line(
             "| Engine | -j | Runs | Wall clock | Least to most | Over `pg-template` | Over `legacy` |",
@@ -393,18 +420,21 @@ impl Summary<'_> {
         line("## Preparation");
         line("");
         line("Once in every run and not part of the wall clock above: boot, setup, build and the");
-        line("first point. `pg-template` builds once for each worker.");
+        line("first point. `pg-template` builds once for each worker, in one VM for all of them.");
+        line("The other two have a VM of this size for each mutant.");
         line("");
-        line("| Engine | -j | Median | Least to most |");
-        line("|---|--:|--:|--:|");
+        line("| Engine | -j | VM | Median | Least to most |");
+        line("|---|--:|--:|--:|--:|");
         for cell in &cells {
-            let Some(prepared) = cell.prepared() else {
+            let (Some(prepared), Some(one)) = (cell.prepared(), cell.reports.first()) else {
                 continue;
             };
             line(&format!(
-                "| `{}` | {} | {} | {} to {} |",
+                "| `{}` | {} | {}, {} | {} | {} to {} |",
                 cell.engine.name(),
                 cell.concurrency,
+                counted(one.config.cpus as usize, "processor"),
+                one.config.memory,
                 human(prepared.median),
                 human(prepared.least),
                 human(prepared.most),
@@ -419,13 +449,22 @@ impl Summary<'_> {
         });
         let counts = counts.collect::<Vec<_>>().join(", ");
         let differences = self.differences();
+        let failures = self.trials.iter().any(|trial| trial.report.is_err());
+        if first.errors() > 0 {
+            line("No run tried every mutant: an `error` below is no verdict.");
+            line("");
+        }
         if differences.is_empty() {
             line(&format!(
-                "Every run came to the same verdict for each mutant: {counts}."
+                "Every run{} came to the same for each mutant: {counts}.",
+                if failures { " that ended" } else { "" }
             ));
         } else {
             line(&format!(
-                "The reference is the first `legacy` run: {counts}. Different from it:"
+                "The reference is run {} of `{}` at -j {}: {counts}. Different from it:",
+                reference.number,
+                reference.engine.name(),
+                reference.concurrency
             ));
             line("");
             for difference in differences {
@@ -436,7 +475,7 @@ impl Summary<'_> {
         line(&format!(
             "Left on the cluster by all runs: {}.",
             self.leaked()
-                .map_or("unknown".to_owned(), |left| left.to_string())
+                .map_or("not certain for each".to_owned(), |left| left.to_string())
         ));
         let failed = self.trials.iter().filter_map(|trial| {
             let why = trial.report.as_ref().err()?;
@@ -475,6 +514,7 @@ mod tests {
 
     fn trial(engine: Engine, number: usize, wall: u64) -> Trial {
         let mut report = sample();
+        report.tested.pop().expect("the one that was not tried");
         report.config.engine = engine;
         report.wall = Duration::from_secs(wall);
         Trial {
@@ -482,6 +522,7 @@ mod tests {
             concurrency: 2,
             number,
             report: Ok(report),
+            left: Some(0),
         }
     }
 
@@ -510,7 +551,7 @@ mod tests {
         assert_eq!(cells[1]["wall"]["median_ms"], 10_000.0);
         assert_eq!(cells[1]["speedup_over_legacy"], 4.0);
         assert_eq!(cells[1]["speedup_over_pg_template"], Value::Null);
-        // The sample has a fork for 4 of its 5 mutants.
+        // Three runs with four forks.
         assert_eq!(cells[1]["fork_latency"]["count"], 12);
         assert_eq!(json["clean"], true);
 
@@ -524,7 +565,8 @@ mod tests {
         let trials = [trial(Engine::Legacy, 1, 30), trial(Engine::MidTest, 1, 10)];
         let shown = summary(&trials).markdown();
         assert!(shown.contains("| `midtest` | 2 | 1 | 10.0 s | 10.0 s to 10.0 s | – | 3.00x |"));
-        assert!(shown.contains("Every run came to the same verdict"));
+        assert!(shown.contains("Every run came to the same for each mutant"));
+        assert!(shown.contains("| `midtest` | 2 | 2 processors, 2G | 11.6 s |"));
 
         let mut differs = trials.clone();
         if let Ok(report) = &mut differs[1].report {
@@ -534,6 +576,17 @@ mod tests {
         let shown = summary(&differs).markdown();
         assert!(shown.contains("is survived and not killed"), "{shown}");
 
+        let mut fewer = trials.clone();
+        if let Ok(report) = &mut fewer[1].report {
+            report.tested.pop();
+        }
+        assert!(!summary(&fewer).is_clean());
+        let shown = summary(&fewer).markdown();
+        assert!(
+            shown.contains("- midtest -j 2, run 1: other mutants"),
+            "{shown}"
+        );
+
         let mut leaks = trials.clone();
         if let Ok(report) = &mut leaks[0].report {
             report.leaked = Some(2);
@@ -542,8 +595,17 @@ mod tests {
 
         let mut fails = trials;
         fails[1].report = Err("no worker has room\nand more".to_owned());
+        fails[1].left = Some(3);
         assert!(!summary(&fails).is_clean());
         let shown = summary(&fails).markdown();
+        assert!(
+            shown.contains("Every run that ended came to the same"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("Left on the cluster by all runs: 3."),
+            "{shown}"
+        );
         assert!(
             shown.contains("- midtest -j 2, run 1: no worker has room\n"),
             "{shown}"
@@ -552,5 +614,26 @@ mod tests {
             shown.contains("| `midtest` | 2 | 0 of 1 | failed |"),
             "{shown}"
         );
+    }
+
+    #[test]
+    fn runs_that_left_a_mutant_untried_are_not_clean_and_not_compared() {
+        let mut trials = [trial(Engine::Legacy, 1, 30), trial(Engine::MidTest, 1, 10)];
+        for trial in &mut trials {
+            let report = trial.report.as_mut().expect("it has one");
+            report.tested = sample().tested;
+        }
+        let summary = summary(&trials);
+        assert_eq!(
+            summary.differences(),
+            [""; 0],
+            "both failed at the same one"
+        );
+        assert!(!summary.is_clean());
+        let json = summary.json();
+        assert_eq!(json["cells"][1]["speedup_over_legacy"], Value::Null);
+        assert_eq!(json["cells"][1]["untried_mutants"], 1);
+        let shown = summary.markdown();
+        assert!(shown.contains("No run tried every mutant"), "{shown}");
     }
 }

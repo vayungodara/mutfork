@@ -12,9 +12,18 @@ const SCRIPT: &str = include_str!("html/report.js");
 /// Drawn once, and used by the name of the outcome.
 const ICONS: &str = include_str!("html/icons.svg");
 
+/// Whether every mutant had a copy of the database, and none a fork.
+fn copied(report: &Report) -> bool {
+    report.config.engine == Engine::PgTemplate
+}
+
 /// Writes the whole page.
 pub fn page(report: &Report) -> String {
     let project = esc(&report.project);
+    let on = match copied(report) {
+        true => "database copies",
+        false => "VM forks",
+    };
     let sections = [
         header(report),
         figures(report),
@@ -29,7 +38,7 @@ pub fn page(report: &Report) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{project}: mutation testing on VM forks</title>\n<style>\n{STYLE}</style>\n\
+         <title>{project}: mutation testing on {on}</title>\n<style>\n{STYLE}</style>\n\
          </head>\n<body>\n{ICONS}<main>\n{sections}</main>\n\
          <div id=\"tip\" role=\"status\" hidden></div>\n<script>\n{SCRIPT}</script>\n\
          </body>\n</html>\n"
@@ -74,13 +83,17 @@ fn figures(report: &Report) -> String {
             report.viable()
         ),
     );
+    let (latency, none) = match copied(report) {
+        true => ("Copy latency, p50", "no copy was made"),
+        false => ("Fork latency, p50", "no fork ran"),
+    };
     match report.forks() {
         Some(forks) => figure(
-            "Fork latency, p50",
+            latency,
             &human(forks.p50),
             &format!("p95 {}, max {}", human(forks.p95), human(forks.max)),
         ),
-        None => figure("Fork latency, p50", "none", "no fork ran"),
+        None => figure(latency, "none", none),
     }
     match (report.speedup(), report.baseline) {
         (Some(times), Some(baseline)) => figure(
@@ -99,7 +112,10 @@ fn figures(report: &Report) -> String {
         &human(report.prepared_once()),
         &format!(
             "boot, setup and build, then reused by {}",
-            counted(report.tested.len() - report.decided(How::Trunk), "fork")
+            match copied(report) {
+                true => counted(report.tested.len(), "mutant"),
+                false => counted(report.tested.len() - report.decided(How::Trunk), "fork"),
+            }
         ),
     );
     figure(
@@ -239,11 +255,22 @@ fn forks(report: &Report) -> String {
             human(time)
         );
     }
+    let (title, what, one) = match copied(report) {
+        true => (
+            "Copy latency",
+            "that <code>CREATE DATABASE … TEMPLATE</code> took",
+            "copy",
+        ),
+        false => (
+            "Fork latency",
+            "from asking for a fork until it runs, its copy of the disk included",
+            "fork",
+        ),
+    };
     format!(
-        "<section>\n<h2>Fork latency</h2>\n<p>Milliseconds from asking for a fork until it runs, \
-         its copy of the disk included. {}, fastest first; the mean is {}.</p>\n\
-         <div class=\"plot\">{plot}</div>\n</section>\n",
-        counted(latency.count, "fork"),
+        "<section>\n<h2>{title}</h2>\n<p>Milliseconds {what}. {}, fastest first; the mean \
+         is {}.</p>\n<div class=\"plot\">{plot}</div>\n</section>\n",
+        counted(latency.count, one),
         human(latency.mean),
     )
 }
@@ -252,16 +279,22 @@ fn forks(report: &Report) -> String {
 fn timeline(report: &Report) -> String {
     let wall = report.wall.as_secs_f64().max(f64::MIN_POSITIVE);
     let lanes = report.tested.iter().map(|one| one.worker + 1).max();
-    let capture = match report.config.engine {
-        Engine::Legacy | Engine::PgTemplate => "",
-        Engine::MidTest => "<li><i class=\"key capture\"></i> capture</li>",
+    let key = |step: &str, name: &str| format!("<li><i class=\"key {step}\"></i> {name}</li>");
+    let (fork, build) = (key("fork", "fork"), key("build", "build"));
+    let (block, first) = match report.config.engine {
+        Engine::Legacy => ("one mutant in its fork", fork + &build),
+        Engine::MidTest => (
+            "one mutant in its fork",
+            key("capture", "capture") + &fork + &build,
+        ),
+        Engine::PgTemplate => ("one mutant", build + &key("fork", "copy")),
     };
     let mut html = format!(
         "<section>\n<h2>Where the time went</h2>\n<p>Every row is one of the parallel workers, \
-         and every block one mutant in its fork, over the seconds of the run.</p>\n\
-         <ul class=\"legend\">{capture}<li><i class=\"key fork\"></i> fork</li>\
-         <li><i class=\"key build\"></i> build</li><li><i class=\"key test\"></i> tests</li>\
-         <li><i class=\"key cleanup\"></i> removal</li></ul>\n<div class=\"lanes\">\n",
+         and every block {block}, over the seconds of the run.</p>\n\
+         <ul class=\"legend\">{first}{}{}</ul>\n<div class=\"lanes\">\n",
+        key("test", "tests"),
+        key("cleanup", "removal"),
     );
     for lane in 0..lanes.unwrap_or_default() {
         html += "<div class=\"lane\">";
@@ -270,22 +303,26 @@ fn timeline(report: &Report) -> String {
                 continue;
             }
             let timing = &one.timing;
-            let steps = [
-                ("capture", timing.capture),
-                ("fork", timing.fork),
-                ("build", timing.build),
-                ("test", timing.test),
-                ("cleanup", Some(timing.cleanup)),
+            let mut steps = [
+                ("capture", "capture", timing.capture),
+                ("fork", "fork", timing.fork),
+                ("build", "build", timing.build),
+                ("test", "test", timing.test),
+                ("cleanup", "cleanup", Some(timing.cleanup)),
             ];
+            if copied(report) {
+                steps[1].1 = "copy";
+                steps.swap(1, 2);
+            }
             let mut tip = format!(
                 "Mutant {number}, {}: {}",
                 one.outcome.label(),
                 human(timing.total)
             );
             let mut parts = String::new();
-            for (step, took) in steps {
+            for (step, name, took) in steps {
                 let Some(took) = took else { continue };
-                let _ = write!(tip, "\n{step} {}", human(took));
+                let _ = write!(tip, "\n{name} {}", human(took));
                 parts += &format!(
                     "<i class=\"{step}\" style=\"flex-grow:{:.4}\"></i>",
                     took.as_secs_f64()
@@ -352,8 +389,11 @@ fn table(report: &Report) -> String {
         if mixed {
             rows += &format!("<td>{}</td>", one.how.label());
         }
-        let times = [timing.fork, timing.build, timing.test, Some(timing.total)];
-        for time in times {
+        let first = match copied(report) {
+            true => [timing.build, timing.fork],
+            false => [timing.fork, timing.build],
+        };
+        for time in first.into_iter().chain([timing.test, Some(timing.total)]) {
             rows += &match time {
                 Some(time) => format!(
                     "<td data-sort=\"{}\">{}</td>",
@@ -369,7 +409,11 @@ fn table(report: &Report) -> String {
     if mixed {
         heads.push("Decided by");
     }
-    heads.extend(["Fork, ms", "Build, ms", "Tests, ms", "All, ms"]);
+    heads.extend(match copied(report) {
+        true => ["Build, ms", "Copy, ms"],
+        false => ["Fork, ms", "Build, ms"],
+    });
+    heads.extend(["Tests, ms", "All, ms"]);
     let heads: String = heads
         .iter()
         .map(|head| format!("<th scope=\"col\"><button type=\"button\">{head}</button></th>"))
@@ -394,7 +438,11 @@ fn footer(report: &Report) -> String {
         counted(config.cpus as usize, "processor"),
         config.memory
     );
-    row("Each VM", &esc(&size));
+    let vm = match copied(report) {
+        true => "The VM",
+        false => "Each VM",
+    };
+    row(vm, &esc(&size));
     row("Boot and upload", &human(prepared.boot));
     row(
         "Setup",
@@ -404,7 +452,9 @@ fn footer(report: &Report) -> String {
         "First build",
         &format!("{} in {}", code(&config.build), human(prepared.build)),
     );
-    row("Capture of the live VM", &human(prepared.capture));
+    if !copied(report) {
+        row("Capture of the live VM", &human(prepared.capture));
+    }
     row(
         "Tests",
         &format!("{}, given {}", code(&config.test), human(report.timeout)),
@@ -484,6 +534,26 @@ mod tests {
             assert!(page.contains(part), "no {part}");
         }
         assert!(!page.contains("Mutant 2, survived"), "it had no fork");
+    }
+
+    #[test]
+    fn a_run_without_forks_speaks_of_copies() {
+        let mut report = sample();
+        report.config.engine = Engine::PgTemplate;
+        let page = page(&report);
+        for part in [
+            "<title>sample: mutation testing on database copies</title>",
+            "<dt>Copy latency, p50</dt><dd>250 ms</dd>",
+            "then reused by 5 mutants",
+            "4 copies, fastest first",
+            "\nbuild 500 ms\ncopy 100 ms\ntest 200 ms",
+            "<dt>The VM</dt><dd>2 processors, 2G of memory</dd>",
+        ] {
+            assert!(page.contains(part), "no {part}");
+        }
+        for wrong in ["Fork latency", "Fork, ms", "in its fork", "Capture of the"] {
+            assert!(!page.contains(wrong), "there is {wrong}");
+        }
     }
 
     #[test]

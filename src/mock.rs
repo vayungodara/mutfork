@@ -8,7 +8,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::virtax::{self, Boot, Error, Exec, ExecOutput, Fork, Kind, Resource, Virtax, Why};
+use crate::virtax::{
+    self, Boot, Error, Exec, ExecOutput, Fork, GuestCall, Kind, Resource, Unanswered, Virtax, Why,
+};
 
 /// What the one worker of this cluster has.
 const PROCESSORS: u32 = 8;
@@ -27,6 +29,8 @@ pub enum Call {
     CopyDisk,
     /// The machine is made, and its maker is not told.
     ForkMachine,
+    /// The file stays as it was.
+    WriteFile,
     /// The thing stays.
     Remove,
 }
@@ -37,10 +41,15 @@ pub struct MockVirtax {
     guest: Box<Guest>,
     fault: Box<Fault>,
     interrupted: AtomicBool,
+    unanswered: Unanswered,
+    /// How often disks are listed before a copy without an answer is among them.
+    late: usize,
 }
 
 #[derive(Default)]
 struct State {
+    /// Copies without an answer: how many lists are still without each.
+    late: Vec<(usize, Disk)>,
     made: u32,
     captures: usize,
     forks: usize,
@@ -78,7 +87,16 @@ impl MockVirtax {
             guest: Box::new(guest),
             fault: Box::new(|_, _| Ok(())),
             interrupted: AtomicBool::new(false),
+            unanswered: Unanswered::default(),
+            late: usize::MAX,
         }
+    }
+
+    /// Makes a copy that got no answer, by a fault that is none, appear once the
+    /// disks were listed this often. Otherwise it never does.
+    pub fn with_late_copies(mut self, lists: usize) -> Self {
+        self.late = lists;
+        self
     }
 
     /// Asks `fault` before each of these calls, with the name of the thing it
@@ -162,14 +180,23 @@ impl State {
         Ok(id)
     }
 
-    fn copy(&mut self, name: &str, disk: &str) -> Result<String> {
-        let copy = Disk {
+    fn copy(&self, name: &str, disk: &str) -> Result<Disk> {
+        Ok(Disk {
             name: name.to_owned(),
             files: self.disk(disk)?.files.clone(),
             frozen: false,
             copy_of: Some(disk.to_owned()),
-        };
-        Ok(self.add_disk(copy))
+        })
+    }
+
+    /// Notes that the disks are listed, and makes those copies that are due.
+    fn copy_late(&mut self) {
+        for (lists, copy) in std::mem::take(&mut self.late) {
+            match lists.checked_sub(1) {
+                None => drop(self.add_disk(copy)),
+                Some(lists) => self.late.push((lists, copy)),
+            }
+        }
     }
 
     fn capture(&mut self, name: &str, machine: &str) -> Result<String> {
@@ -247,8 +274,14 @@ impl Virtax for MockVirtax {
 
     fn copy_disk(&self, name: &str, disk: &str) -> virtax::Result<String> {
         self.unless_interrupted(name)?;
-        (self.fault)(Call::CopyDisk, name)?;
-        Ok(self.state().copy(name, disk)?)
+        let copy = self.state().copy(name, disk)?;
+        let fault = (self.fault)(Call::CopyDisk, name).map_err(Error::from);
+        let mut state = self.state();
+        if fault.as_ref().is_err_and(|error| !error.is_answer()) {
+            state.late.push((self.late, copy.clone()));
+        }
+        self.unanswered.note(Kind::Disk, name, fault)?;
+        Ok(state.add_disk(copy))
     }
 
     fn create_machine(&self, boot: &Boot) -> virtax::Result<String> {
@@ -291,6 +324,7 @@ impl Virtax for MockVirtax {
 
     fn write_file(&self, machine: &str, path: &str, bytes: &[u8]) -> virtax::Result<()> {
         self.unless_interrupted(path)?;
+        (self.fault)(Call::WriteFile, path)?;
         let mut state = self.state();
         let files = &mut state.disk_of(machine)?.files;
         files.insert(path.to_owned(), bytes.to_owned());
@@ -298,7 +332,10 @@ impl Virtax for MockVirtax {
     }
 
     fn list(&self, kind: Kind) -> virtax::Result<Vec<Resource>> {
-        let state = self.state();
+        let mut state = self.state();
+        if kind == Kind::Disk {
+            state.copy_late();
+        }
         let named: Vec<(&String, &String)> = match kind {
             Kind::Machine => state.machines.iter().map(|(id, m)| (id, &m.name)).collect(),
             Kind::Point => state.points.iter().map(|(id, p)| (id, &p.name)).collect(),
@@ -310,7 +347,9 @@ impl Virtax for MockVirtax {
             id: id.clone(),
             name: name.clone(),
         };
-        Ok(named.into_iter().map(resource).collect())
+        let listed: Vec<Resource> = named.into_iter().map(resource).collect();
+        self.unanswered.found(&listed);
+        Ok(listed)
     }
 
     fn remove(&self, kind: Kind, id: &str) -> virtax::Result<()> {
@@ -321,15 +360,9 @@ impl Virtax for MockVirtax {
 
     /// No machine here has a guest service: a test that needs one brings a
     /// cluster of its own, as `tests/replay` does.
-    fn call_guest(
-        &self,
-        _machine: &str,
-        service: &str,
-        method: &str,
-        _request: Vec<u8>,
-    ) -> virtax::Result<Vec<u8>> {
-        let why = Why::Failed(format!("no machine has {service}"));
-        Err(Error::new(method, why))
+    fn call_guest(&self, call: &GuestCall) -> virtax::Result<Vec<u8>> {
+        let why = Why::Failed(format!("no machine has {}", call.service));
+        Err(Error::new(call.method, why))
     }
 
     fn require_service(&self, service: &str) -> virtax::Result<()> {
@@ -339,6 +372,10 @@ impl Virtax for MockVirtax {
 
     fn most_processors(&self) -> virtax::Result<u32> {
         Ok(PROCESSORS)
+    }
+
+    fn unanswered(&self) -> Vec<String> {
+        self.unanswered.names()
     }
 
     fn interrupted(&self) -> bool {

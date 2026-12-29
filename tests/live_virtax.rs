@@ -7,7 +7,7 @@ use std::{process, thread};
 
 use mutfork::runner;
 use mutfork::sdk::SdkVirtax;
-use mutfork::virtax::{Boot, Exec, Exit, Fork, Kind, Virtax};
+use mutfork::virtax::{Boot, Exec, Exit, Fork, GuestCall, Kind, Virtax};
 use mutfork_guest::SERVICE;
 use mutfork_guest::proto::agent::{StatusAnswer, StatusRequest};
 use prost::Message;
@@ -143,7 +143,13 @@ fn the_agent_hears_of_every_fork() {
     let (source, network) = run.boot(Some(SERVICE));
     let status = |machine: &str| {
         let request = StatusRequest {}.encode_to_vec();
-        let answer = vx.call_guest(machine, SERVICE, "/mutfork.guest.Agent/Status", request);
+        let answer = vx.call_guest(&GuestCall {
+            machine,
+            service: SERVICE,
+            method: "/mutfork.guest.Agent/Status",
+            request: &request,
+            limit: Duration::from_secs(30),
+        });
         StatusAnswer::decode(&*answer.expect("the agent answers")).expect("its status")
     };
     // A machine that boots may run before its agent hears which one it is.

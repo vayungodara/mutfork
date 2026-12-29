@@ -11,7 +11,7 @@ default engine, `legacy`, needs nothing on the cluster.
  trunk VM                                    forked VM
  ────────────────────────────                ────────────────────────────
  a test reaches mutant 7 and
- asks: /run/mutfork.sock
+ asks: /run/mutfork/hook
  the agent lets it stand still
  mutfork: Next → "reached 7"
  mutfork captures the VM ──────────────────▶ the same test stands still here
@@ -32,7 +32,10 @@ instant of the capture.
   it is one, which machine it is, and that the right mutant is on.
 - A mutant that is on stays on until the machine is gone, for every process that
   asks. A mutant that the trunk has gone past cannot be switched on any more.
-- If the agent does not answer a test, the test aborts. It never guesses.
+- If the agent does not answer a test, the test leaves a mark and aborts. It never
+  guesses, and mutfork takes no verdict from a machine with that mark.
+- The agent counts how long the tests have run, but not while they stand still. So
+  a mutant has as much time as in a whole run, whenever its fork was made.
 
 The agent listens on a Unix socket that any process in the VM can use. That is no
 boundary: everything in the VM is the project under test already.

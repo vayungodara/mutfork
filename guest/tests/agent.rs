@@ -11,7 +11,8 @@ use hyper_util::rt::TokioIo;
 use mutfork_guest::proto::agent::agent_client::AgentClient;
 use mutfork_guest::proto::agent::next_answer::Event;
 use mutfork_guest::proto::agent::{
-    Exited, NextRequest, ProceedRequest, Running, StartRequest, StatusAnswer, StatusRequest,
+    Exited, NextAnswer, NextRequest, ProceedRequest, Running, StartRequest, StatusAnswer,
+    StatusRequest,
 };
 use mutfork_guest::proto::init::guest_client::GuestClient;
 use mutfork_guest::proto::init::{ConfigureRequest, Hook, HookRequest, Why};
@@ -95,9 +96,13 @@ impl Machine {
         self.mutfork.start(request).await.map(drop)
     }
 
-    async fn next(&mut self, wait_ms: u32) -> Event {
+    async fn asked(&mut self, wait_ms: u32) -> NextAnswer {
         let next = self.mutfork.next(NextRequest { wait_ms }).await;
-        let next = next.expect("it answers").into_inner().event;
+        next.expect("it answers").into_inner()
+    }
+
+    async fn next(&mut self, wait_ms: u32) -> Event {
+        let next = self.asked(wait_ms).await.event;
         next.expect("there always is one")
     }
 
@@ -257,4 +262,61 @@ async fn the_end_of_a_long_output_is_kept_and_fits_in_one_answer() {
     let output = machine.exited().await.output;
     assert!(output.ends_with(b"\nthe end\n"));
     assert_eq!(output.len(), 1 << 20);
+}
+
+#[tokio::test]
+async fn time_that_the_tests_stand_still_is_not_theirs() {
+    let mut machine = Machine::boot("mch_trunk").await;
+    machine.start("sleep 30", true).await.expect("it starts");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let standing = machine.reach(5).await;
+    assert_eq!(machine.next(10_000).await, Event::Reached(5));
+    let reached = machine.status().await.ran_ms;
+    assert!((300..2_000).contains(&reached), "{reached}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(machine.status().await.ran_ms, reached, "it stands still");
+
+    // A fork goes on from the time its tests had run when they were captured.
+    machine.become_fork("mch_fork").await;
+    standing.await.expect("it is answered");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let later = machine.status().await.ran_ms;
+    assert!((reached + 100..reached + 450).contains(&later), "{later}");
+}
+
+#[tokio::test]
+async fn a_test_that_could_not_ask_makes_the_end_worth_nothing() {
+    let mut machine = Machine::boot("mch_source").await;
+    let unanswered = "mkdir tests.sock.unanswered; true";
+    machine.start(unanswered, false).await.expect("it starts");
+    assert_eq!(machine.exited().await.code, 0);
+    assert!(machine.asked(0).await.broken);
+
+    machine.start("true", false).await.expect("it starts");
+    assert_eq!(machine.exited().await.code, 0);
+    assert!(!machine.asked(0).await.broken, "these tests could");
+}
+
+/// It once took its own program for the socket's path, and replaced it.
+#[test]
+fn the_program_replaces_nothing_but_a_socket() {
+    let dir = env::temp_dir().join(format!("mutfork-guest-{}-program", process::id()));
+    fs::create_dir_all(&dir).expect("it is made");
+    let (program, notes) = (dir.join("agent"), dir.join("notes"));
+    fs::copy(env!("CARGO_BIN_EXE_mutfork-guest"), &program).expect("it is copied");
+    fs::write(&notes, "mine").expect("it is written");
+    let size = |path: &PathBuf| fs::metadata(path).expect("it is there").len();
+    let before = size(&program);
+
+    let run = |arguments: &[&PathBuf]| {
+        let ran = process::Command::new(&program).args(arguments).output();
+        let ran = ran.expect("it runs");
+        assert!(!ran.status.success());
+        String::from_utf8_lossy(&ran.stderr).into_owned()
+    };
+    assert!(run(&[]).contains("names its socket"));
+    assert!(run(&[&notes]).contains("is no socket"));
+    assert_eq!(size(&program), before);
+    assert_eq!(fs::read(&notes).expect("it is there"), b"mine");
+    fs::remove_dir_all(&dir).expect("it is removed");
 }

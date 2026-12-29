@@ -54,6 +54,8 @@ impl Outcome {
 pub enum How {
     /// A fork made before the build, in which it was built and tested whole.
     Rebuilt,
+    /// A copy of the database, on which it was tested whole after its build.
+    Copied,
     /// A fork made in the middle of a test, where it first made a difference.
     Forked,
     /// The run without any mutant, in which it never would have made one.
@@ -64,6 +66,7 @@ impl How {
     pub fn label(self) -> &'static str {
         match self {
             Self::Rebuilt => "own build",
+            Self::Copied => "database copy",
             Self::Forked => "mid-test fork",
             Self::Trunk => "no difference",
         }
@@ -406,10 +409,13 @@ pub(crate) fn human(time: Duration) -> String {
     }
 }
 
-/// `1 fork`, `2 forks`.
+/// `1 fork`, `2 forks`, `3 copies`.
 pub(crate) fn counted(count: usize, one: &str) -> String {
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {one}{plural}")
+    match one.strip_suffix('y') {
+        _ if count == 1 => format!("{count} {one}"),
+        Some(stem) => format!("{count} {stem}ies"),
+        None => format!("{count} {one}s"),
+    }
 }
 
 pub(crate) fn percent(share: f64) -> String {

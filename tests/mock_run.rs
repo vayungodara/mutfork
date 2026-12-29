@@ -5,8 +5,8 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
+use std::{fs, thread};
 
 use anyhow::{Result, bail};
 use mutfork::bench::{self, Plan};
@@ -337,10 +337,16 @@ fn one_vm_with_a_database_copy_for_each_mutant_agrees_with_forks() {
         let databases = Arc::clone(&databases);
         MockVirtax::new(move |files, command| {
             let mut databases = databases.lock().expect("lock poisoned");
-            let words: Vec<&str> = command.split([' ', '\'']).collect();
-            if let Some(at) = words.iter().position(|word| *word == "TEMPLATE") {
-                assert_eq!(words[at + 1], "shop");
-                assert!(databases.insert(words[at - 1].to_owned()), "{command}");
+            let words: Vec<&str> = command.split([' ', '\'', '"']).collect();
+            let word_after = |word: &str| {
+                let after = words.iter().skip_while(|one| **one != word).skip(1);
+                after.copied().find(|one| !one.is_empty())
+            };
+            if let Some(original) = word_after("TEMPLATE") {
+                assert_eq!(original, "shop");
+                let copy = word_after("DATABASE").expect("it has a name");
+                assert!(copy.starts_with("shop_r1_"), "{command}");
+                assert!(databases.insert(copy.to_owned()), "{command}");
                 return ended(Exit::Code(0));
             }
             if words.contains(&"DROP") {
@@ -355,10 +361,10 @@ fn one_vm_with_a_database_copy_for_each_mutant_agrees_with_forks() {
                     None => files[TARGET].clone(),
                 },
             )]);
-            if !command.starts_with("export SHOP=127.0.0.1:5432/shop_") {
+            if !command.starts_with("export SHOP=127.0.0.1:5432/shop_r1_") {
                 return cargo(&own, command);
             }
-            let limit = if command.contains("shop_control") {
+            let limit = if command.contains("shop_r1_control") {
                 1800
             } else {
                 10
@@ -390,6 +396,54 @@ fn one_vm_with_a_database_copy_for_each_mutant_agrees_with_forks() {
     assert_eq!((vx.forks(), vx.captures()), (0, 0));
     assert_eq!(*databases.lock().expect("lock poisoned"), BTreeSet::new());
     assert_nothing_left(&vx);
+}
+
+/// In the one VM a mutant that is not taken back would be there with the next one.
+#[test]
+fn a_mutant_that_could_not_be_taken_back_is_never_tested_with_another() {
+    let project = Path::new(env!("CARGO_TARGET_TMPDIR")).join("not-taken-back");
+    let _ = fs::remove_dir_all(&project);
+    fs::create_dir_all(project.join("src")).expect("it is made");
+    for (file, text) in [
+        ("a.rs", "pub fn a(x: i32) -> bool { x > 1 }"),
+        ("b.rs", "pub fn b(x: i32) -> bool { x > 1 && x < 5 }"),
+    ] {
+        fs::write(project.join("src").join(file), text).expect("it is written");
+    }
+    let vx = MockVirtax::new(|files, command| {
+        let changed = files.iter().filter(|(path, text)| {
+            let own = path.strip_prefix("/mutfork-worker-0/");
+            own.is_some_and(|file| files[&format!("/work/{file}")] != **text)
+        });
+        let tests = command.contains("timeout -s KILL");
+        ended(Exit::Code(match changed.count() {
+            0 | 1 if tests => 0,
+            _ if tests => panic!("two mutants at once"),
+            _ => 0,
+        }))
+    });
+    // The control writes the file, then its mutant, and then it is taken back.
+    let writes = AtomicUsize::new(0);
+    let vx = vx.with_fault(move |call, path| {
+        if call == Call::WriteFile
+            && path.ends_with("a.rs")
+            && writes.fetch_add(1, Ordering::SeqCst) == 2
+        {
+            bail!("the disk is full");
+        }
+        Ok(())
+    });
+    let mut config = config(1);
+    config.engine = Engine::PgTemplate;
+    config.database = Some("SHOP=me@127.0.0.1:5432/shop".to_owned());
+    let report = runner::run(&vx, &project, &config).expect("the run finishes");
+    let labels: Vec<&str> = report
+        .tested
+        .iter()
+        .map(|one| one.outcome.label())
+        .collect();
+    assert_eq!(labels, ["survived", "error", "survived", "survived"]);
+    fs::remove_dir_all(project).expect("it is removed");
 }
 
 #[test]

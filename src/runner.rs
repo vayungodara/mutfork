@@ -33,6 +33,9 @@ const TIMEOUT_FLOOR: Duration = Duration::from_secs(10);
 /// between two tries. A cluster that elects a leader is back within seconds.
 const SWEEPS: u32 = 5;
 const SWEEP_PAUSE: Duration = Duration::from_millis(500);
+/// How long the end of a run waits for things that were asked for without an
+/// answer, to remove them when they appear after all.
+const LATE_LIMIT: Duration = Duration::from_secs(30);
 
 /// How the mutants are tried. Every engine gives every mutant the same verdict.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, ValueEnum)]
@@ -145,7 +148,8 @@ struct Made<'a> {
     removed: bool,
 }
 
-/// How often a run's end has to find nothing left before it believes it.
+/// How often a run's end has to find nothing left, one time after the other, before
+/// it believes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Looks {
     Once,
@@ -162,14 +166,14 @@ impl<'a> Made<'a> {
     /// Removes it, and gives how many things are left, if the cluster says.
     fn remove(mut self, looks: Looks) -> Option<usize> {
         self.removed = true;
-        sweep(self.vx, self.run, looks)
+        sweep(self.vx, self.run, looks, LATE_LIMIT)
     }
 }
 
 impl Drop for Made<'_> {
     fn drop(&mut self) {
         if !self.removed {
-            sweep(self.vx, self.run, Looks::Twice);
+            sweep(self.vx, self.run, Looks::Twice, LATE_LIMIT);
         }
     }
 }
@@ -207,35 +211,48 @@ fn measure(vx: &dyn Virtax, config: &Config, archive: &[u8], mutants: &[Mutant])
 }
 
 /// Removes all a run made, again until nothing is left, and gives how many
-/// things still are: `None` when the cluster does not say.
-fn sweep(vx: &dyn Virtax, run: &str, looks: Looks) -> Option<usize> {
-    let prefix = resource_name(run, "");
-    let mut left = None;
-    let mut wanted = if looks == Looks::Twice { 2 } else { 1 };
-    for attempt in 1..=SWEEPS {
+/// things still are: `None` when the cluster does not say, or when one that it
+/// never answered about has not appeared by `late` and may do so yet.
+fn sweep(vx: &dyn Virtax, run: &str, looks: Looks, late: Duration) -> Option<usize> {
+    let started = Instant::now();
+    let wanted = if looks == Looks::Twice { 2 } else { 1 };
+    let (mut empty, mut failed) = (0, 0);
+    let (left, why) = loop {
         let cleaned = clean(vx, Some(run));
-        left = Kind::TEARDOWN.into_iter().try_fold(0, |count, kind| {
-            let listed = vx.list(kind).ok()?;
-            let ours = listed.iter().filter(|one| one.name.starts_with(&prefix));
-            Some(count + ours.count())
-        });
-        wanted -= usize::from(left == Some(0));
-        if wanted == 0 {
-            break;
+        let left = left(vx, run);
+        let unanswered = vx.unanswered();
+        if left != Some(0) {
+            (empty, failed) = (0, failed + 1);
+            if failed == SWEEPS {
+                break (left, cleaned.err().map(|error| format!("{error:#}")));
+            }
+        } else if unanswered.is_empty() {
+            empty += 1;
+            if empty == wanted {
+                return left;
+            }
+        } else if started.elapsed() > late {
+            let names = unanswered.join(", ");
+            let why = format!("the cluster never said whether it made {names}");
+            break (None, Some(why));
         }
-        if attempt < SWEEPS {
-            thread::sleep(SWEEP_PAUSE);
-            continue;
-        }
-        if left == Some(0) {
-            break;
-        }
-        if let Err(error) = cleaned {
-            eprintln!("warning: {error:#}");
-        }
-        eprintln!("warning: remove what is left with: mutfork clean --run {run}");
+        thread::sleep(SWEEP_PAUSE);
+    };
+    if let Some(why) = why {
+        eprintln!("warning: {why}");
     }
+    eprintln!("warning: remove what is left with: mutfork clean --run {run}");
     left
+}
+
+/// How many things of a run there are on the cluster, if it says.
+pub(crate) fn left(vx: &dyn Virtax, run: &str) -> Option<usize> {
+    let prefix = resource_name(run, "");
+    Kind::TEARDOWN.into_iter().try_fold(0, |count, kind| {
+        let listed = vx.list(kind).ok()?;
+        let ours = listed.iter().filter(|one| one.name.starts_with(&prefix));
+        Some(count + ours.count())
+    })
 }
 
 /// Removes what one run made, or every run, and gives what it removed.
@@ -514,7 +531,7 @@ pub(crate) fn tested(
     let note = match &outcome {
         Outcome::Error(why) => why.clone(),
         _ if how == How::Trunk => "(it never made a difference)".to_owned(),
-        _ => format!("({})", steps(&timing)),
+        _ => format!("({})", steps(how, &timing)),
     };
     // One call, so that lines of forks that end together stay whole.
     let role = format!("m{number}");
@@ -533,10 +550,11 @@ pub(crate) fn tested(
 /// in which the tests cannot pass at all would look like a perfect score.
 pub(crate) fn baseline(
     config: &Config,
+    how: How,
     timing: Timing,
     judged: Result<Judged>,
 ) -> Result<(Timing, Duration)> {
-    let judged = judged.context("the fork without a mutation failed")?;
+    let judged = judged.context("the run without a mutation failed")?;
     if judged.outcome != Outcome::Survived {
         bail!(
             "the tests do not pass without a mutation ({}):\n{}",
@@ -549,7 +567,7 @@ pub(crate) fn baseline(
         .unwrap_or_else(|| TIMEOUT_FLOOR.max(timing.test.unwrap_or_default() * TIMEOUT_FACTOR));
     eprintln!(
         "tests pass without a mutation ({}); timeout {} s",
-        steps(&timing),
+        steps(how, &timing),
         timeout.as_secs()
     );
     Ok((timing, timeout))
@@ -561,7 +579,7 @@ impl Template<'_> {
     fn control(&self, any: &Mutant) -> Result<(Timing, Duration)> {
         let limit = self.config.timeout.unwrap_or(BUILD_LIMIT);
         let (timing, judged) = self.trial("control", &any.file, any.source(), limit);
-        baseline(self.config, timing, judged)
+        baseline(self.config, How::Rebuilt, timing, judged)
     }
 
     /// Starts a fork of it for this lease, and gives its id.
@@ -709,15 +727,19 @@ impl Template<'_> {
     }
 }
 
-/// The steps a fork went through and how long each took, in one line.
-fn steps(timing: &Timing) -> String {
-    let steps = [
+/// The steps a mutant went through and how long each took, in one line.
+fn steps(how: How, timing: &Timing) -> String {
+    let mut steps = [
         ("capture", timing.capture),
         ("fork", timing.fork),
         ("build", timing.build),
         ("tests", timing.test),
         ("all", Some(timing.total)),
     ];
+    if how == How::Copied {
+        steps[1].0 = "copy";
+        steps.swap(1, 2);
+    }
     let shown = steps
         .iter()
         .filter_map(|(step, took)| Some(format!("{step} {}", human((*took)?))));
@@ -747,8 +769,40 @@ pub(crate) fn tail(output: &str) -> String {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 mod tests {
-    use super::failed_tests;
+    use super::*;
+    use crate::mock::{Call, MockVirtax};
+    use crate::virtax::{Error, Why};
+
+    /// Asks for a copy of a disk, without an answer.
+    fn ask_for_a_copy(vx: MockVirtax) -> MockVirtax {
+        let vx = vx.with_fault(|call, _| match call {
+            Call::CopyDisk => Err(Error::new("copy", Why::TimedOut(Duration::ZERO)).into()),
+            _ => Ok(()),
+        });
+        let disk = vx.create_disk_from_image("mutfork-r1-boot", "rust");
+        let copy = vx.copy_disk("mutfork-r1-m1", &disk.unwrap());
+        assert!(!copy.unwrap_err().is_answer());
+        vx
+    }
+
+    #[test]
+    fn a_copy_that_comes_late_is_waited_for_and_removed() {
+        // Each look lists twice, so that two looks find nothing.
+        let vx = MockVirtax::new(|_, _| bail!("no commands here")).with_late_copies(5);
+        let vx = ask_for_a_copy(vx);
+        assert_eq!(sweep(&vx, "r1", Looks::Twice, LATE_LIMIT), Some(0));
+        assert_eq!(vx.unanswered(), [""; 0]);
+        assert_eq!(vx.list(Kind::Disk).unwrap(), []);
+    }
+
+    #[test]
+    fn a_thing_that_may_still_appear_is_not_reported_as_removed() {
+        let vx = ask_for_a_copy(MockVirtax::new(|_, _| bail!("no commands here")));
+        assert_eq!(sweep(&vx, "r1", Looks::Twice, Duration::ZERO), None);
+        assert_eq!(vx.unanswered(), ["disk mutfork-r1-m1"]);
+    }
 
     #[test]
     fn failed_tests_are_named_and_passed_ones_are_not() {

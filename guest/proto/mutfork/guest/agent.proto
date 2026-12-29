@@ -3,10 +3,11 @@ syntax = "proto3";
 package mutfork.guest;
 
 // What `mutfork run --engine midtest` asks of the agent inside its machines, as
-// calls of the guest service `mutfork`. Every call may be made again when its
-// answer was lost: the second one changes nothing.
+// calls of the guest service `mutfork`. Every call but Start may be made again
+// when its answer was lost: the second one changes nothing.
 service Agent {
-  // Starts the tests. A machine runs one command at a time.
+  // Starts the tests. A machine runs one command at a time. Never made again: when
+  // the first tests are over already, a second call runs them once more.
   rpc Start(StartRequest) returns (StartAnswer);
   // Waits for what happens next to the tests.
   rpc Next(NextRequest) returns (NextAnswer);
@@ -43,6 +44,12 @@ message NextAnswer {
     uint32 reached = 2;
     Exited exited = 3;
   }
+  // How long the tests have run, in this machine and in those it is a fork of.
+  // The time they stood still at a mutant does not count.
+  uint64 ran_ms = 4;
+  // Whether some test could not ask the agent which mutant to be, and gave up.
+  // Then nothing that the tests do says anything about any mutant.
+  bool broken = 5;
 }
 
 message Running {}
@@ -71,4 +78,6 @@ message StatusAnswer {
   optional uint32 active = 3;
   // The mutants the tests went past unmutated since Start, or before it.
   repeated uint32 passed = 4;
+  // As in NextAnswer.
+  uint64 ran_ms = 5;
 }

@@ -20,7 +20,8 @@ use tokio::time;
 use tokio_stream::StreamExt;
 
 use crate::virtax::{
-    Boot, Error, Exec, ExecOutput, Exit, Fork, Kind, Resource, Result, Virtax, Why,
+    Boot, Error, Exec, ExecOutput, Exit, Fork, GuestCall, Kind, Resource, Result, Unanswered,
+    Virtax, Why,
 };
 
 /// The tag on everything mutfork makes, which `list` finds it by.
@@ -46,6 +47,7 @@ pub struct SdkVirtax {
     runtime: Runtime,
     client: Client,
     interrupted: watch::Sender<bool>,
+    unanswered: Unanswered,
 }
 
 /// What an interrupt means for a call.
@@ -96,6 +98,7 @@ impl SdkVirtax {
             runtime,
             client,
             interrupted: watch::Sender::new(false),
+            unanswered: Unanswered::default(),
         })
     }
 
@@ -183,6 +186,18 @@ impl SdkVirtax {
         });
         answer.map_err(|why| Error::new(doing, why))
     }
+
+    /// Makes one thing on the cluster, and keeps in mind that it may still appear
+    /// if there is no answer.
+    fn make<T>(
+        &self,
+        (kind, name): (Kind, &str),
+        doing: String,
+        ask: impl AsyncFnMut() -> Result<T, Why>,
+    ) -> Result<T> {
+        let made = self.ask(doing, CALL_LIMIT, Interrupt::BeforeOnly, ask);
+        self.unanswered.note(kind, name, made)
+    }
 }
 
 impl fmt::Debug for SdkVirtax {
@@ -253,7 +268,7 @@ fn memory(text: &str) -> Result<Bytes, Why> {
 impl Virtax for SdkVirtax {
     fn create_network(&self, name: &str) -> Result<String> {
         let doing = format!("create network {name}");
-        self.ask(doing, CALL_LIMIT, Interrupt::BeforeOnly, async || {
+        self.make((Kind::Network, name), doing, async || {
             let network = self.client.networks().create().name(name).tag(TAG).await?;
             Ok(network.id.to_string())
         })
@@ -261,15 +276,10 @@ impl Virtax for SdkVirtax {
 
     fn create_disk_from_image(&self, name: &str, image: &str) -> Result<String> {
         let doing = format!("make disk {name} from {image}");
-        let disk = self.ask(
-            doing.clone(),
-            CALL_LIMIT,
-            Interrupt::BeforeOnly,
-            async || {
-                let made = self.client.disks().from_image(image).name(name).tag(TAG);
-                Ok(made.await?.id)
-            },
-        )?;
+        let disk = self.make((Kind::Disk, name), doing.clone(), async || {
+            let made = self.client.disks().from_image(image).name(name).tag(TAG);
+            Ok(made.await?.id)
+        })?;
         self.ask(doing, IMAGE_LIMIT, Interrupt::AtAnyTime, async || {
             ready(&self.client.disk(&disk).ready().await?)
         })?;
@@ -278,7 +288,7 @@ impl Virtax for SdkVirtax {
 
     fn copy_disk(&self, name: &str, disk: &str) -> Result<String> {
         let doing = format!("copy disk {disk} as {name}");
-        self.ask(doing, CALL_LIMIT, Interrupt::BeforeOnly, async || {
+        self.make((Kind::Disk, name), doing, async || {
             let copy = self.client.disk(disk).copy().name(name).tag(TAG);
             let copy = copy.wait().await?;
             ready(&copy)?;
@@ -288,7 +298,7 @@ impl Virtax for SdkVirtax {
 
     fn create_machine(&self, boot: &Boot) -> Result<String> {
         let doing = format!("start machine {}", boot.name);
-        self.ask(doing, CALL_LIMIT, Interrupt::BeforeOnly, async || {
+        self.make((Kind::Machine, boot.name), doing, async || {
             let size = Size::new(boot.cpus, memory(boot.memory)?);
             let mut machine = self
                 .client
@@ -310,7 +320,7 @@ impl Virtax for SdkVirtax {
 
     fn capture(&self, name: &str, machine: &str) -> Result<String> {
         let doing = format!("capture {machine} as {name}");
-        self.ask(doing, CALL_LIMIT, Interrupt::BeforeOnly, async || {
+        self.make((Kind::Point, name), doing, async || {
             let capture = self.client.machine(machine).capture().name(name).tag(TAG);
             // Taken for certain only once it is ready: until then a worker may
             // still try again, and catch the machine at a later moment.
@@ -333,7 +343,7 @@ impl Virtax for SdkVirtax {
 
     fn fork_machine(&self, fork: &Fork) -> Result<String> {
         let doing = format!("fork {} as {}", fork.point, fork.name);
-        self.ask(doing, CALL_LIMIT, Interrupt::BeforeOnly, async || {
+        self.make((Kind::Machine, fork.name), doing, async || {
             let machines = self.client.machines();
             let machine = machines
                 .create_from_point(fork.point, fork.disk)
@@ -407,7 +417,9 @@ impl Virtax for SdkVirtax {
             Ok(named)
         })?;
         let resource = |(id, name)| Resource { kind, id, name };
-        Ok(named.into_iter().map(resource).collect())
+        let listed: Vec<Resource> = named.into_iter().map(resource).collect();
+        self.unanswered.found(&listed);
+        Ok(listed)
     }
 
     fn remove(&self, kind: Kind, id: &str) -> Result<()> {
@@ -440,18 +452,12 @@ impl Virtax for SdkVirtax {
         }
     }
 
-    fn call_guest(
-        &self,
-        machine: &str,
-        service: &str,
-        method: &str,
-        request: Vec<u8>,
-    ) -> Result<Vec<u8>> {
-        let doing = format!("call {method} of {service} in {machine}");
-        self.ask(doing, CALL_LIMIT, Interrupt::AtAnyTime, async || {
-            let request = tokio_stream::once(request.clone());
-            let machine = self.client.machine(machine);
-            let mut answers = machine.call(service, method, request).await?;
+    fn call_guest(&self, call: &GuestCall) -> Result<Vec<u8>> {
+        let doing = format!("call {} in {}", call.method, call.machine);
+        self.ask(doing, call.limit, Interrupt::AtAnyTime, async || {
+            let request = tokio_stream::once(call.request.to_vec());
+            let machine = self.client.machine(call.machine);
+            let mut answers = machine.call(call.service, call.method, request).await?;
             let answer = answers.next().await.transpose()?;
             answer.ok_or_else(|| Why::Failed("it did not answer".to_owned()))
         })
@@ -485,6 +491,10 @@ impl Virtax for SdkVirtax {
             let most = workers.max();
             most.ok_or_else(|| Why::Failed("no worker has said how many it has".to_owned()))
         })
+    }
+
+    fn unanswered(&self) -> Vec<String> {
+        self.unanswered.names()
     }
 
     fn interrupted(&self) -> bool {
@@ -548,6 +558,32 @@ mod tests {
             future::pending::<Result<(), Why>>().await
         });
         assert!(matches!(answer.unwrap_err().why(), Why::TimedOut(_)));
+    }
+
+    #[test]
+    fn a_thing_asked_for_without_an_answer_may_appear_until_it_is_listed() {
+        let vx = vx();
+        let unavailable = Error::new("", Why::TimedOut(long()));
+        let point = (Kind::Point, "p");
+        assert!(
+            vx.unanswered
+                .note(point.0, point.1, Err::<(), _>(unavailable))
+                .is_err()
+        );
+        let refused = vx.make((Kind::Disk, "d"), "copy".into(), async || {
+            Err::<(), _>(Why::Failed("no".into()))
+        });
+        assert!(refused.is_err());
+        assert_eq!(vx.unanswered(), ["point p"], "a refusal is an answer");
+        let listed = |kind| Resource {
+            kind,
+            id: "1".to_owned(),
+            name: "p".to_owned(),
+        };
+        vx.unanswered.found(&[listed(Kind::Disk)]);
+        assert_eq!(vx.unanswered(), ["point p"], "this is another one");
+        vx.unanswered.found(&[listed(Kind::Point)]);
+        assert_eq!(vx.unanswered(), [""; 0]);
     }
 
     #[test]

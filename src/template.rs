@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{Context, Error, Result, anyhow, bail};
+use anyhow::{Context, Error, Result, anyhow, bail, ensure};
 
 use crate::mutate::Mutant;
 use crate::report::{How, Outcome, Prepared, Report, Tested, Timing};
@@ -23,6 +23,9 @@ use crate::virtax::{Exec, ExecOutput, Exit, Virtax};
 const COPY_LIMIT: Duration = Duration::from_secs(120);
 /// What a command gets on top, so that it is `timeout` that ends it.
 const TIMEOUT_GRACE: Duration = Duration::from_secs(10);
+/// How long the name of a database can be: PostgreSQL cuts off what is longer, and
+/// it would be another database's.
+const NAME_LIMIT: usize = 63;
 /// What a shell says of a command that `timeout -s KILL` ended.
 const KILLED: i32 = 137;
 
@@ -45,7 +48,10 @@ impl FromStr for Database {
             let (variable, rest) = text.split_once('=')?;
             let (user, rest) = rest.split_once('@')?;
             let (server, name) = rest.split_once('/')?;
+            // Only a server in the VM: copies are made and dropped on it, and all that
+            // could be left there has to go with the VM.
             let (host, port) = server.split_once(':')?;
+            let here = matches!(host, "127.0.0.1" | "localhost");
             // They become part of shell commands and of SQL.
             let plain = |text: &str| {
                 let allowed = |c: char| c.is_ascii_alphanumeric() || "_.".contains(c);
@@ -54,12 +60,14 @@ impl FromStr for Database {
             Some(Self {
                 variable: plain(variable)?,
                 user: plain(user)?,
-                host: plain(host)?,
+                host: here.then(|| host.to_owned())?,
                 port: port.parse().ok()?,
                 name: plain(name)?,
             })
         };
-        parts().with_context(|| format!("`{text}` is not VARIABLE=user@host:port/database"))
+        parts().with_context(|| {
+            format!("`{text}` is not VARIABLE=user@127.0.0.1:port/database, of a server in the VM")
+        })
     }
 }
 
@@ -80,6 +88,31 @@ impl Database {
     /// The shortest question there is, to know that it answers.
     pub fn ask(&self) -> String {
         self.psql(&self.name, "SELECT 1")
+    }
+
+    /// The name of this run's copy for one mutant, which no other database has.
+    fn copy(&self, run: &str, role: &str) -> Result<String> {
+        let copy = format!("{}_{run}_{role}", self.name);
+        ensure!(
+            copy.len() <= NAME_LIMIT,
+            "`{copy}` is too long for the name of a database"
+        );
+        Ok(copy)
+    }
+
+    fn copying(&self, copy: &str) -> String {
+        let name = &self.name;
+        let sql = format!("CREATE DATABASE \"{copy}\" TEMPLATE \"{name}\"");
+        self.psql("postgres", &sql)
+    }
+
+    /// Drops a copy, whoever is still in it. With FORCE, PostgreSQL ends every session
+    /// or, when autovacuum has one and the user is no superuser, none. Without, it ends
+    /// autovacuum's, and waits 5 s for the others.
+    fn dropping(&self, copy: &str) -> String {
+        let drop = |how| self.psql("postgres", &format!("DROP DATABASE \"{copy}\"{how}"));
+        let (forced, plain) = (drop(" WITH (FORCE)"), drop(""));
+        format!("for try in 1 2 3; do {forced} || {plain} && exit; done; exit 1")
     }
 }
 
@@ -119,14 +152,15 @@ pub(crate) fn measure(
     let limit = config.timeout.unwrap_or(BUILD_LIMIT);
     let any = &mutants[0];
     let (timing, judged) = one.trial("control", 0, &any.file, any.source(), limit);
-    let (control, timeout) = runner::baseline(config, timing, judged)?;
+    let (control, timeout) = runner::baseline(config, How::Copied, timing, judged)?;
     let first = Instant::now();
     let tested = one.test_all(workers, timeout, first);
     let wall = first.elapsed();
     let first_queries = runner::in_parallel(workers, config.probes, |index| one.probe(index))?;
     Ok(Report {
         project: String::new(),
-        config: config.clone(),
+        // With the size that the one VM had.
+        config: whole.clone(),
         started,
         timeout,
         prepared,
@@ -212,18 +246,24 @@ impl OneVm<'_> {
                         let mutant = self.mutants.get(index).filter(|_| !vx.interrupted());
                         let Some(mutant) = mutant else { return };
                         let started = first.elapsed();
-                        let restored = match before.replace(mutant) {
+                        let restored = match before {
                             Some(before) if before.file != mutant.file => {
                                 self.write(worker, &before.file, before.source())
                             }
                             _ => Ok(()),
                         };
-                        let role = format!("m{}", index + 1);
-                        let (mut timing, judged) =
-                            self.trial(&role, worker, &mutant.file, &mutant.mutated(), timeout);
+                        let (mut timing, judged) = match restored {
+                            Ok(()) => {
+                                before = Some(mutant);
+                                let role = format!("m{}", index + 1);
+                                let text = mutant.mutated();
+                                self.trial(&role, worker, &mutant.file, &text, timeout)
+                            }
+                            // It would be tested with the mutant before still in place.
+                            Err(error) => (Timing::default(), Err(error)),
+                        };
                         timing.started = started;
-                        let judged = restored.and(judged);
-                        let how = How::Rebuilt;
+                        let how = How::Copied;
                         let one = runner::tested(index + 1, mutant, worker, how, timing, judged);
                         done.lock().expect("lock poisoned").push((index, one));
                     }
@@ -253,9 +293,9 @@ impl OneVm<'_> {
     ) -> (Timing, Result<Judged>) {
         let mut timing = Timing::default();
         let started = Instant::now();
-        let copy = format!("{}_{role}", self.database.name);
-        let mut copied = false;
+        let mut copied = None;
         let judged = caught(|| {
+            let copy = self.database.copy(&self.config.run, role)?;
             self.write(worker, file, text)?;
             let own = directory(worker);
             let built = self.sh(&own, &self.config.build, BUILD_LIMIT)?;
@@ -271,8 +311,8 @@ impl OneVm<'_> {
                 Exit::TimedOut => bail!("the build did not end in {} s", BUILD_LIMIT.as_secs()),
             }
             let copying = Instant::now();
-            copied = true;
-            self.must(&self.copying(&copy), COPY_LIMIT)?;
+            self.must(&self.database.copying(&copy), COPY_LIMIT)?;
+            let copy = copied.insert(copy);
             timing.fork = Some(copying.elapsed());
             let testing = Instant::now();
             let Database {
@@ -301,34 +341,28 @@ impl OneVm<'_> {
         });
         let removing = Instant::now();
         let dropped = match copied {
-            true => self.must(&self.dropping(&copy), COPY_LIMIT),
-            false => Ok(()),
+            Some(copy) => self.must(&self.database.dropping(&copy), COPY_LIMIT),
+            None => Ok(()),
         };
         timing.cleanup = removing.elapsed();
         timing.total = started.elapsed();
         (timing, judged.and_then(|judged| dropped.map(|()| judged)))
     }
 
-    fn copying(&self, copy: &str) -> String {
-        let name = &self.database.name;
-        let sql = format!("CREATE DATABASE {copy} TEMPLATE {name}");
-        self.database.psql("postgres", &sql)
-    }
-
-    fn dropping(&self, copy: &str) -> String {
-        let sql = format!("DROP DATABASE IF EXISTS {copy} WITH (FORCE)");
-        self.database.psql("postgres", &sql)
-    }
-
     /// How long it takes from asking for a copy until it answers a query.
     fn probe(&self, index: usize) -> Result<Duration> {
-        let copy = format!("{}_probe{index}", self.database.name);
-        let first = self.database.psql(&copy, "SELECT 1");
+        let database = &self.database;
+        let copy = database.copy(&self.config.run, &format!("probe{index}"))?;
+        let first = database.psql(&copy, "SELECT 1");
         let started = Instant::now();
-        let asked = self.must(&format!("{} && {first}", self.copying(&copy)), COPY_LIMIT);
+        // If one of the two fails so does the run, and the copy goes with the VM.
+        self.must(
+            &format!("{} && {first}", database.copying(&copy)),
+            COPY_LIMIT,
+        )?;
         let took = started.elapsed();
-        self.must(&self.dropping(&copy), COPY_LIMIT)?;
-        asked.map(|()| took)
+        self.must(&database.dropping(&copy), COPY_LIMIT)?;
+        Ok(took)
     }
 }
 
@@ -347,14 +381,25 @@ mod tests {
         assert!(database.ask().contains("-U shop -d orders -c 'SELECT 1'"));
         for wrong in [
             "",
-            "A=b@c/d",
-            "A=b@c:x/d",
-            "A=b@c:1/d;rm",
-            "A=$(b)@c:1/d",
-            "A=b@c:1/",
+            "A=b@localhost/d",
+            "A=b@localhost:x/d",
+            "A=b@localhost:1/d;rm",
+            "A=$(b)@localhost:1/d",
+            "A=b@localhost:1/",
+            "A=b@db.example:5432/d",
         ] {
             assert!(wrong.parse::<Database>().is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_copy_has_a_name_that_no_other_database_has() {
+        let database: Database = "A=b@localhost:1/Shop".parse().unwrap();
+        let copy = database.copy("r1", "m2").unwrap();
+        assert_eq!(copy, "Shop_r1_m2");
+        let sql = r#"CREATE DATABASE "Shop_r1_m2" TEMPLATE "Shop""#;
+        assert!(database.copying(&copy).contains(sql));
+        assert!(database.copy(&"r".repeat(60), "m2").is_err());
     }
 
     #[test]

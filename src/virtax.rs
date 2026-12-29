@@ -1,6 +1,8 @@
 //! The Virtax operations mutfork needs, as a trait with a real and a mock backend.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// Why the cluster did not do what it was asked.
@@ -37,6 +39,17 @@ impl Error {
     pub fn why(&self) -> &Why {
         &self.why
     }
+
+    /// Whether the cluster has said no. If it has not, it may still do what it was
+    /// asked, and at any later time.
+    pub fn is_answer(&self) -> bool {
+        use ::virtax::Error::{Transport, Unavailable};
+        match &self.why {
+            Why::Api(error) => !matches!(**error, Transport(_) | Unavailable(_)),
+            Why::TimedOut(_) => false,
+            Why::Interrupted | Why::Failed(_) => true,
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -68,7 +81,9 @@ impl std::error::Error for Error {
 /// For the parts of a backend that are not the cluster's own calls.
 impl From<anyhow::Error> for Error {
     fn from(error: anyhow::Error) -> Self {
-        Self::new("", Why::Failed(format!("{error:#}")))
+        error
+            .downcast()
+            .unwrap_or_else(|error| Self::new("", Why::Failed(format!("{error:#}"))))
     }
 }
 
@@ -95,6 +110,40 @@ impl Kind {
             Self::Disk => "disk",
             Self::Network => "network",
         }
+    }
+}
+
+/// The things that a cluster was asked to make without an answer, until a list
+/// has them. Each may still appear.
+#[derive(Debug, Default)]
+pub struct Unanswered(Mutex<BTreeSet<(Kind, String)>>);
+
+impl Unanswered {
+    /// Notes the thing if this is no answer.
+    pub fn note<T>(&self, kind: Kind, name: &str, made: Result<T>) -> Result<T> {
+        if made.as_ref().is_err_and(|error| !error.is_answer()) {
+            let mut all = self.0.lock().expect("lock poisoned");
+            all.insert((kind, name.to_owned()));
+        }
+        made
+    }
+
+    /// Strikes off what is there, and so can be removed.
+    pub fn found(&self, listed: &[Resource]) {
+        let mut all = self.0.lock().expect("lock poisoned");
+        all.retain(|(kind, name)| {
+            let there = |one: &Resource| one.kind == *kind && one.name == *name;
+            !listed.iter().any(there)
+        });
+    }
+
+    /// The names of those that have not appeared, each with its kind.
+    pub fn names(&self) -> Vec<String> {
+        let all = self.0.lock().expect("lock poisoned");
+        let names = all
+            .iter()
+            .map(|(kind, name)| format!("{} {name}", kind.name()));
+        names.collect()
     }
 }
 
@@ -139,6 +188,19 @@ pub struct Exec<'a> {
     pub timeout: Duration,
 }
 
+/// One operation of a guest service, to call in a machine.
+#[derive(Clone, Copy, Debug)]
+pub struct GuestCall<'a> {
+    pub machine: &'a str,
+    pub service: &'a str,
+    /// Such as `/package.Service/Method`.
+    pub method: &'a str,
+    /// The encoded message.
+    pub request: &'a [u8],
+    /// How long to wait for the answer.
+    pub limit: Duration,
+}
+
 /// How a command inside a machine ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
@@ -177,19 +239,18 @@ pub trait Virtax: Sync {
     /// Removes one thing. A machine is stopped first, and its disks go with it.
     /// It is no failure when the thing is gone already.
     fn remove(&self, kind: Kind, id: &str) -> Result<()>;
-    /// Calls one operation of a guest service, `/package.Service/Method`, with
-    /// an encoded message, and gives the encoded answer.
-    fn call_guest(
-        &self,
-        machine: &str,
-        service: &str,
-        method: &str,
-        request: Vec<u8>,
-    ) -> Result<Vec<u8>>;
+    /// Calls a guest service, and gives the encoded answer.
+    fn call_guest(&self, call: &GuestCall) -> Result<Vec<u8>>;
     /// Fails, saying how to add it, when machines cannot be given this service.
     fn require_service(&self, service: &str) -> Result<()>;
     /// How many processors a machine can have at most: those of the largest worker.
     fn most_processors(&self) -> Result<u32>;
+
+    /// The things that were asked for without an answer and that no list has had
+    /// since: each may still appear, and is in nobody's way until then.
+    fn unanswered(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Whether mutfork was asked to stop. Nothing new is begun from then on, and
     /// only listing and removing still work.

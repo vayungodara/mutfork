@@ -8,7 +8,7 @@ use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::Server;
 use tonic::{Request, Response, Status};
 
-use crate::agent::{Agent, Command, Event, Exited, Refused};
+use crate::agent::{Agent, Command, Event, Exited, Next, Refused};
 use crate::proto::agent as api;
 use crate::proto::agent::agent_server::{Agent as AgentService, AgentServer};
 use crate::proto::init::guest_server::{Guest, GuestServer};
@@ -66,15 +66,23 @@ impl From<api::StartRequest> for Command {
     }
 }
 
-impl From<Event> for api::NextAnswer {
-    fn from(event: Event) -> Self {
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+impl From<Next> for api::NextAnswer {
+    fn from(next: Next) -> Self {
         use api::next_answer::Event as Wire;
-        let event = match event {
+        let event = match next.event {
             Event::Running => Wire::Running(api::Running {}),
             Event::Reached(mutant) => Wire::Reached(mutant),
             Event::Exited(Exited { code, output }) => Wire::Exited(api::Exited { code, output }),
         };
-        Self { event: Some(event) }
+        Self {
+            event: Some(event),
+            ran_ms: millis(next.ran),
+            broken: next.broken,
+        }
     }
 }
 
@@ -85,6 +93,7 @@ impl From<crate::Status> for api::StatusAnswer {
             forks: status.forks,
             active: status.active,
             passed: status.passed,
+            ran_ms: millis(status.ran),
         }
     }
 }

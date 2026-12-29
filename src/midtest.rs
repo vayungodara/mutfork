@@ -212,10 +212,10 @@ impl Engine<'_> {
             timing.fork = Some(started.elapsed());
             let agent = self.agent(&machine);
             self.start(agent, Mode::RunThrough)?;
-            self.judge(agent, limit, &mut timing)
+            self.judge(agent, limit, Duration::ZERO, &mut timing)
         });
         lease.end(&mut timing, started);
-        runner::baseline(config, timing, judged)
+        runner::baseline(config, How::Rebuilt, timing, judged)
     }
 
     fn agent<'b>(&'b self, machine: &'b str) -> Agent<'b> {
@@ -232,17 +232,25 @@ impl Engine<'_> {
         agent.start(&self.template.config.test, WORKDIR, &self.who, mode)
     }
 
-    /// Waits for the end of the tests in a fork, or of their time.
-    fn judge(&self, agent: Agent, timeout: Duration, timing: &mut Timing) -> Result<Judged> {
+    /// Waits for the end of the tests in a fork, or of their time. What they had
+    /// `ran` before the fork was made is part of it, as in a whole run.
+    fn judge(
+        &self,
+        agent: Agent,
+        timeout: Duration,
+        mut ran: Duration,
+        timing: &mut Timing,
+    ) -> Result<Judged> {
         let started = Instant::now();
         let exited = loop {
-            let left = timeout.saturating_sub(started.elapsed());
-            if left.is_zero() {
+            if ran >= timeout {
                 break None;
             }
-            match agent.next(left)? {
-                Happened::Nothing => {}
-                Happened::Exited(exited) => break Some(exited),
+            let happened;
+            (happened, ran) = agent.next(timeout - ran)?;
+            match happened {
+                Happened::Exited(exited) if ran < timeout => break Some(exited),
+                Happened::Nothing | Happened::Exited(_) => {}
                 Happened::Reached(mutant) => bail!("a fork stands still at mutant {mutant}"),
             }
         };
@@ -279,7 +287,7 @@ impl Engine<'_> {
                 self.start(trunk, Mode::Hold)?;
                 let started = Instant::now();
                 loop {
-                    match trunk.next(BUILD_LIMIT)? {
+                    match trunk.next(BUILD_LIMIT)?.0 {
                         Happened::Exited(Exited { code: 0, .. }) => return Ok(()),
                         Happened::Exited(Exited { output, .. }) => bail!(
                             "the tests passed without a mutation once, and then did not:\n{}",
@@ -372,9 +380,9 @@ impl Engine<'_> {
             let machine = lease.fork_captured(&self.template.network)?;
             timing.fork = Some(forking.elapsed());
             let agent = self.agent(&machine);
-            switched_on(agent, number)?;
+            let ran = switched_on(agent, number)?;
             timing.active = Some(forking.elapsed());
-            self.judge(agent, timeout, &mut timing)
+            self.judge(agent, timeout, ran, &mut timing)
         });
         lease.end(&mut timing, asked);
         self.note(number, slot.worker, How::Forked, timing, judged);
@@ -389,17 +397,21 @@ impl Engine<'_> {
 }
 
 /// Waits until a fork says that it is one, and that this mutant is on in it. No
-/// verdict of a fork that does not say so counts for anything.
-fn switched_on(agent: Agent, mutant: usize) -> Result<()> {
+/// verdict of a fork that does not say so counts for anything. Gives how long the
+/// tests have run until then.
+fn switched_on(agent: Agent, mutant: usize) -> Result<Duration> {
     let started = Instant::now();
     loop {
         // The first calls may come before the machine's init takes any.
-        let status = agent.status();
+        let left = ACTIVATION_LIMIT.saturating_sub(started.elapsed());
+        let status = agent.status(left.max(ACTIVATION_PAUSE));
         let why = match &status {
             Ok(status) if status.machine != agent.machine || status.forks == 0 => {
                 anyhow!("it has not been told that it is a fork")
             }
-            Ok(status) if status.active.map(|on| on as usize) == Some(mutant) => return Ok(()),
+            Ok(status) if status.active.map(|on| on as usize) == Some(mutant) => {
+                return Ok(Duration::from_millis(status.ran_ms));
+            }
             Ok(status) => bail!(
                 "mutant {mutant} should be on in this fork, and not {:?}",
                 status.active

@@ -21,7 +21,9 @@ use std::{env, fs};
 
 use anyhow::{Context, Result, bail};
 use mutfork::mock::MockVirtax;
-use mutfork::virtax::{self, Boot, Error, Exec, ExecOutput, Fork, Kind, Resource, Virtax, Why};
+use mutfork::virtax::{
+    self, Boot, Error, Exec, ExecOutput, Fork, GuestCall, Kind, Resource, Virtax, Why,
+};
 use mutfork_guest::proto::agent::{
     NextAnswer, NextRequest, ProceedAnswer, ProceedRequest, StartAnswer, StartRequest, StatusAnswer,
 };
@@ -45,6 +47,8 @@ pub struct Database {
 type Databases = dyn Fn() -> Database + Send + Sync;
 /// What a fork's agent hears of the fork.
 type Hook = dyn Fn(&Agent) + Send + Sync;
+/// What is done when a machine is captured in the middle of its tests.
+type OnCapture = dyn Fn(&Database) + Send + Sync;
 
 pub struct Replay {
     /// Runs all commands but the tests. `pwd` has to say where a machine's files are.
@@ -55,6 +59,7 @@ pub struct Replay {
     variable: &'static str,
     databases: Box<Databases>,
     hook: Box<Hook>,
+    on_capture: Box<OnCapture>,
     machines: Mutex<BTreeMap<String, Arc<Machine>>>,
     points: Mutex<BTreeMap<String, Captured>>,
 }
@@ -114,6 +119,7 @@ impl Replay {
             variable,
             databases: Box::new(databases),
             hook: Box::new(Agent::after_start_from_point),
+            on_capture: Box::new(|_| ()),
             machines: Mutex::default(),
             points: Mutex::default(),
         }
@@ -123,6 +129,13 @@ impl Replay {
     #[allow(dead_code, reason = "only some of the tests with this module use it")]
     pub fn with_hook(mut self, hook: impl Fn(&Agent) + Send + Sync + 'static) -> Self {
         self.hook = Box::new(hook);
+        self
+    }
+
+    /// Looks at the database of every machine captured in the middle of its tests,
+    /// while they stand still.
+    pub fn with_captures(mut self, look: impl Fn(&Database) + Send + Sync + 'static) -> Self {
+        self.on_capture = Box::new(look);
         self
     }
 
@@ -191,7 +204,7 @@ impl Replay {
         if let Some((command, wanted)) = captured.standing {
             self.start(id, &machine, command)?;
             loop {
-                match self.runtime.block_on(machine.agent.next(REPLAY)) {
+                match self.runtime.block_on(machine.agent.next(REPLAY)).event {
                     Event::Reached(mutant) if mutant == wanted => break,
                     Event::Reached(mutant) => machine.agent.proceed(mutant)?,
                     Event::Exited(_) => bail!("the tests did not reach mutant {wanted} again"),
@@ -215,8 +228,8 @@ impl Replay {
             "/mutfork.guest.Agent/Next" => {
                 let wait = NextRequest::decode(request)?.wait_ms;
                 let wait = Duration::from_millis(wait.into());
-                let event = self.runtime.block_on(agent.next(wait));
-                NextAnswer::from(event).encode_to_vec()
+                let next = self.runtime.block_on(agent.next(wait));
+                NextAnswer::from(next).encode_to_vec()
             }
             "/mutfork.guest.Agent/Proceed" => {
                 agent.proceed(ProceedRequest::decode(request)?.mutant)?;
@@ -255,11 +268,15 @@ impl Virtax for Replay {
         let started = machine.started.lock().expect("lock poisoned").clone();
         let standing = started.and_then(|command| {
             // It is told of the mutant once more, as it stands there still.
-            match self.runtime.block_on(machine.agent.next(Duration::ZERO)) {
+            let next = machine.agent.next(Duration::ZERO);
+            match self.runtime.block_on(next).event {
                 Event::Reached(mutant) => Some((command, mutant)),
                 _ => None,
             }
         });
+        if standing.is_some() {
+            (self.on_capture)(&machine.database);
+        }
         let mut points = self.points.lock().expect("lock poisoned");
         points.insert(point.clone(), Captured { standing });
         Ok(point)
@@ -292,23 +309,20 @@ impl Virtax for Replay {
 
     fn remove(&self, kind: Kind, id: &str) -> virtax::Result<()> {
         self.cluster.remove(kind, id)?;
-        // What runs in a machine ends with it.
-        self.machines().remove(id);
+        // What runs in a machine ends with it, which takes its time. Others are not
+        // to wait for that: the list of them is free again before.
+        let machine = self.machines().remove(id);
+        drop(machine);
         Ok(())
     }
 
-    fn call_guest(
-        &self,
-        machine: &str,
-        service: &str,
-        method: &str,
-        request: Vec<u8>,
-    ) -> virtax::Result<Vec<u8>> {
-        if service != SERVICE {
-            return Err(failed(method, format!("no machine has {service}")));
+    fn call_guest(&self, call: &GuestCall) -> virtax::Result<Vec<u8>> {
+        if call.service != SERVICE {
+            let why = format!("no machine has {}", call.service);
+            return Err(failed(call.method, why));
         }
-        self.call(machine, method, &request)
-            .map_err(|error| failed(method, format!("{error:#}")))
+        self.call(call.machine, call.method, call.request)
+            .map_err(|error| failed(call.method, format!("{error:#}")))
     }
 
     fn require_service(&self, service: &str) -> virtax::Result<()> {
@@ -320,6 +334,10 @@ impl Virtax for Replay {
 
     fn most_processors(&self) -> virtax::Result<u32> {
         self.cluster.most_processors()
+    }
+
+    fn unanswered(&self) -> Vec<String> {
+        self.cluster.unanswered()
     }
 
     fn interrupted(&self) -> bool {

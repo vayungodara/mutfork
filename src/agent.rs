@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use mutfork_guest::SERVICE;
 use mutfork_guest::proto::agent::{
     NextAnswer, NextRequest, ProceedAnswer, ProceedRequest, StartAnswer, StartRequest,
@@ -11,11 +11,14 @@ use mutfork_guest::proto::agent::{
 };
 use prost::Message;
 
-use crate::virtax::{Exec, Exit, Virtax};
+use crate::runner::tail;
+use crate::virtax::{Exec, Exit, GuestCall, Virtax};
 
 /// How long one call waits for something to happen. Longer waits are many calls,
 /// so that none is as long as a connection may last.
 const WAIT: Duration = Duration::from_secs(10);
+/// How long any other call may take. It only has to get to the machine and back.
+const CALL_LIMIT: Duration = Duration::from_secs(120);
 
 /// The agent of one machine.
 #[derive(Clone, Copy)]
@@ -77,10 +80,17 @@ pub(crate) enum Mode {
 }
 
 impl Agent<'_> {
-    fn call<A: Message + Default>(&self, method: &str, request: &impl Message) -> Result<A> {
-        let path = format!("/mutfork.guest.Agent/{method}");
-        let request = request.encode_to_vec();
-        let answer = self.vx.call_guest(self.machine, SERVICE, &path, request)?;
+    fn call<A>(&self, method: &str, request: &impl Message, limit: Duration) -> Result<A>
+    where
+        A: Message + Default,
+    {
+        let answer = self.vx.call_guest(&GuestCall {
+            machine: self.machine,
+            service: SERVICE,
+            method: &format!("/mutfork.guest.Agent/{method}"),
+            request: &request.encode_to_vec(),
+            limit,
+        })?;
         A::decode(&*answer).with_context(|| format!("the agent's answer to {method} is no answer"))
     }
 
@@ -95,36 +105,51 @@ impl Agent<'_> {
             gid: who.gid,
             hold: mode == Mode::Hold,
         };
-        self.call("Start", &request).map(|StartAnswer {}| ())
+        self.call("Start", &request, CALL_LIMIT)
+            .map(|StartAnswer {}| ())
     }
 
-    /// Waits for what happens next, for at most `limit` and not much over 10 s.
-    pub fn next(&self, limit: Duration) -> Result<Happened> {
+    /// Waits for what happens next, for at most `limit` and not much over 10 s, and
+    /// gives how long the tests have run until then.
+    pub fn next(&self, limit: Duration) -> Result<(Happened, Duration)> {
+        // Not 0 for what is left of a millisecond, which would ask again at once.
         let wait_ms = u32::try_from(limit.min(WAIT).as_millis()).expect("10 s fit");
-        let answer: NextAnswer = self.call("Next", &NextRequest { wait_ms })?;
-        Ok(match answer.event.context("the agent says nothing")? {
+        let request = NextRequest {
+            wait_ms: wait_ms.max(1),
+        };
+        let answer: NextAnswer = self.call("Next", &request, WAIT + CALL_LIMIT)?;
+        let happened = match answer.event.context("the agent says nothing")? {
             Event::Running(_) => Happened::Nothing,
             Event::Reached(mutant) => Happened::Reached(usize::try_from(mutant)?),
             Event::Exited(exited) => Happened::Exited(Exited {
                 code: exited.code,
                 output: String::from_utf8_lossy(&exited.output).into_owned(),
             }),
-        })
+        };
+        if answer.broken {
+            let said = match &happened {
+                Happened::Exited(exited) => tail(&exited.output),
+                _ => String::new(),
+            };
+            bail!("a test could not ask the agent which mutant to be, and gave up:\n{said}");
+        }
+        Ok((happened, Duration::from_millis(answer.ran_ms)))
     }
 
     pub fn proceed(&self, mutant: usize) -> Result<()> {
         let mutant = u32::try_from(mutant)?;
         let request = ProceedRequest { mutant };
-        self.call("Proceed", &request).map(|ProceedAnswer {}| ())
+        self.call("Proceed", &request, CALL_LIMIT)
+            .map(|ProceedAnswer {}| ())
     }
 
-    pub fn status(&self) -> Result<StatusAnswer> {
-        self.call("Status", &StatusRequest {})
+    pub fn status(&self, limit: Duration) -> Result<StatusAnswer> {
+        self.call("Status", &StatusRequest {}, limit)
     }
 
     /// The mutants gone past unmutated so far.
     pub fn passed(&self) -> Result<BTreeSet<usize>> {
-        let passed = self.status()?.passed;
+        let passed = self.status(CALL_LIMIT)?.passed;
         Ok(passed.into_iter().map(|one| one as usize).collect())
     }
 }

@@ -3,17 +3,21 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fmt;
+use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, watch};
 use tokio::time;
+
+use crate::UNANSWERED;
 
 /// What the tests are told when no mutant is on. The numbers of mutants start at 1.
 const UNMUTATED: u32 = 0;
@@ -50,6 +54,26 @@ struct State {
     waiting: VecDeque<(u32, oneshot::Sender<u32>)>,
     /// The mutant that mutfork was told of. A fork made now is a fork for it.
     offered: Option<u32>,
+    /// How long the tests have run, but for the time since `running`.
+    ran: Duration,
+    /// Since when they do, or `None` while any of them stands still. So a capture,
+    /// and whatever a fork's clock does after it, is never in between.
+    running: Option<Instant>,
+    /// What a test leaves that could not ask here.
+    unanswered: Option<PathBuf>,
+}
+
+impl State {
+    /// Goes on counting how long the tests run, if they do.
+    fn count(&mut self) {
+        self.ran = self.ran();
+        let run = matches!(self.run, Run::Going) && self.waiting.is_empty();
+        self.running = run.then(Instant::now);
+    }
+
+    fn ran(&self) -> Duration {
+        self.ran + self.running.map_or(Duration::ZERO, |since| since.elapsed())
+    }
 }
 
 #[derive(Default)]
@@ -92,6 +116,18 @@ pub enum Event {
     Exited(Exited),
 }
 
+/// What happened, and what the tests came to so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Next {
+    pub event: Event,
+    /// How long the tests have run, in this machine and those it is a fork of, but
+    /// for the time that any of them stood still at a mutant.
+    pub ran: Duration,
+    /// Whether a test could not ask which mutant to be, and gave up. Then nothing
+    /// that the tests do says anything about any mutant.
+    pub broken: bool,
+}
+
 /// What the agent knows of its machine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
@@ -99,6 +135,7 @@ pub struct Status {
     pub forks: u32,
     pub active: Option<u32>,
     pub passed: Vec<u32>,
+    pub ran: Duration,
 }
 
 /// Why the agent did not do something, in words. Nothing has changed.
@@ -142,6 +179,7 @@ impl Agent {
                 // One that has died meanwhile needs no answer.
                 let _ = waiting.send(mutant);
             }
+            state.count();
         }
     }
 
@@ -157,6 +195,10 @@ impl Agent {
         }
         if state.active.is_some() {
             return Err(Refused("a mutant is on in this machine".to_owned()));
+        }
+        // What earlier tests left, and before these can leave their own.
+        if let Some(mark) = &state.unanswered {
+            let _ = fs::remove_dir(mark);
         }
         let mut child = tokio::process::Command::new("sh");
         child
@@ -184,11 +226,19 @@ impl Agent {
         state.hold = command.hold;
         state.passed.clear();
         state.offered = None;
+        state.running = None;
+        state.ran = Duration::ZERO;
+        state.count();
         drop(state);
 
         let agent = self.clone();
         tokio::spawn(async move {
             let ended = child.wait().await;
+            {
+                let mut state = agent.state();
+                state.ran = state.ran();
+                state.running = None;
+            }
             let mut said = output.end().await;
             said.extend(errors.end().await);
             let code = code(ended);
@@ -200,7 +250,7 @@ impl Agent {
 
     /// Waits for what happens next, and no longer than this. It says the same
     /// again until something is done about it.
-    pub async fn next(&self, wait: Duration) -> Event {
+    pub async fn next(&self, wait: Duration) -> Next {
         let mut changed = self.changed.subscribe();
         let happened = async {
             loop {
@@ -211,9 +261,14 @@ impl Agent {
                 let _ = changed.changed().await;
             }
         };
-        time::timeout(wait, happened)
-            .await
-            .unwrap_or(Event::Running)
+        let event = time::timeout(wait, happened).await;
+        let state = self.state();
+        let mark = state.unanswered.as_ref();
+        Next {
+            event: event.unwrap_or(Event::Running),
+            ran: state.ran(),
+            broken: mark.is_some_and(|mark| mark.exists()),
+        }
     }
 
     fn event(&self) -> Option<Event> {
@@ -253,6 +308,7 @@ impl Agent {
         for (_, waiting) in here {
             let _ = waiting.send(UNMUTATED);
         }
+        state.count();
         Ok(())
     }
 
@@ -263,6 +319,7 @@ impl Agent {
             forks: state.forks,
             active: state.active,
             passed: state.passed.iter().copied().collect(),
+            ran: state.ran(),
         }
     }
 
@@ -272,6 +329,11 @@ impl Agent {
     ///
     /// Fails when the socket does.
     pub async fn answer_tests(&self, socket: UnixListener) -> io::Result<()> {
+        if let Some(path) = socket.local_addr()?.as_pathname() {
+            let mut mark = path.as_os_str().to_owned();
+            mark.push(UNANSWERED);
+            self.state().unanswered = Some(mark.into());
+        }
         loop {
             let (test, _) = socket.accept().await?;
             let agent = self.clone();
@@ -306,6 +368,7 @@ impl Agent {
             Some(on) => drop(answer.send(on)),
             None => {
                 state.waiting.push_back((mutant, answer));
+                state.count();
                 self.changed.send_replace(());
             }
         }

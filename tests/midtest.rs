@@ -8,6 +8,7 @@ mod replay;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use std::{fs, thread};
 
 use anyhow::bail;
@@ -48,13 +49,17 @@ fn numbers() {
 
 /// The project under a directory of this name, and where its machines build it.
 fn project(name: &str) -> (PathBuf, PathBuf) {
+    project_of(name, SOURCE, TESTS)
+}
+
+fn project_of(name: &str, source: &str, tests: &str) -> (PathBuf, PathBuf) {
     let root = scratch(name);
     let project = root.join("project");
     let manifest = "[package]\nname = \"project\"\nedition = \"2024\"\n\n[workspace]\n";
     for (file, text) in [
         ("Cargo.toml", manifest),
-        ("src/lib.rs", SOURCE),
-        ("tests/numbers.rs", TESTS),
+        ("src/lib.rs", source),
+        ("tests/numbers.rs", tests),
     ] {
         let file = project.join(file);
         fs::create_dir_all(file.parent().expect("it has a directory")).expect("it is made");
@@ -142,6 +147,65 @@ fn a_point_or_a_fork_that_fails_costs_one_mutant_its_verdict_and_no_other() {
     assert_eq!(report.tested[2].outcome, Outcome::Survived);
     assert_eq!(report.tested[3].outcome, Outcome::Killed);
     assert_eq!(report.leaked, Some(0));
+    assert_nothing_left(&vx);
+}
+
+/// A whole run as this mutant takes 4 s, of which the fork runs the last two.
+#[test]
+fn what_ran_before_the_fork_is_part_of_the_time_that_a_mutant_has() {
+    let source = "pub fn sum(a: i64, b: i64) -> i64 {\n    a + b\n}\n";
+    let tests = "\
+use std::{thread::sleep, time::Duration};
+
+#[test]
+fn slow_when_it_is_wrong() {
+    sleep(Duration::from_secs(2));
+    if project::sum(2, 3) != 5 {
+        sleep(Duration::from_secs(2));
+    }
+}
+";
+    let (project, machines) = project_of("midtest-time", source, tests);
+    let run = |timeout| {
+        let vx = with_agent(cluster(&machines));
+        let mut config = config();
+        config.timeout = Some(Duration::from_secs(timeout));
+        let report = runner::run(&vx, &project, &config).expect("the run finishes");
+        report.tested[0].outcome.clone()
+    };
+    assert_eq!(run(3), Outcome::TimedOut);
+    assert_eq!(run(20), Outcome::Survived);
+}
+
+/// The tests fail in the fork, but only because they cannot ask which mutant to be.
+#[test]
+fn a_test_that_cannot_ask_the_agent_kills_no_mutant() {
+    let source = "pub fn sum(a: i64, b: i64) -> i64 {\n    a + b\n}\n";
+    // After a run as the mutant, the next one has no file descriptor to ask with.
+    let tests = "\
+use std::{env, fs::File, path::Path};
+
+#[test]
+fn numbers() {
+    let full = env::var(\"MUTFORK_HOOK\").unwrap() + \".full\";
+    let mut all = Vec::new();
+    while Path::new(&full).exists() && let Ok(file) = File::open(\"/dev/null\") {
+        all.push(file);
+    }
+    if project::sum(2, 3) != 5 {
+        File::create(full).unwrap();
+    }
+}
+";
+    let (project, machines) = project_of("midtest-mute", source, tests);
+    let vx = with_agent(cluster(&machines));
+    let mut config = config();
+    config.test = "ulimit -n 64; cargo test --offline && cargo test --offline".to_owned();
+    let report = runner::run(&vx, &project, &config).expect("the run finishes");
+    let Outcome::Error(why) = &report.tested[0].outcome else {
+        panic!("{:?}", report.tested[0].outcome);
+    };
+    assert!(why.contains("could not ask the agent"), "{why}");
     assert_nothing_left(&vx);
 }
 
