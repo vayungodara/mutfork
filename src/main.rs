@@ -30,6 +30,8 @@ enum Sub {
     /// Test every mutant of a Rust project in a fork of one running VM
     Run(Box<Run>),
     /// Compare the engines: whole runs with each, again and again
+    // The last one of an option wins, so that a script can add to those it is given.
+    #[command(args_override_self = true)]
     Bench(Box<Bench>),
     /// List the mutants of a Rust project, without a cluster
     Mutants {
@@ -64,10 +66,10 @@ struct Bench {
     /// The project's directory
     project: PathBuf,
     /// The engines to compare; those the project can use unless given
-    #[arg(long, value_enum, value_delimiter = ',')]
+    #[arg(long, value_enum, value_delimiter = ',', overrides_with = "engines")]
     engines: Vec<Engine>,
     /// Every one of these at -j
-    #[arg(long = "at", value_name = "N,...", value_delimiter = ',', default_values_t = [1, 2, 4, 8])]
+    #[arg(id = "at", overrides_with = "at", long = "at", value_name = "N,...", value_delimiter = ',', default_values_t = [1, 2, 4, 8])]
     concurrency: Vec<usize>,
     /// Runs of each engine at each concurrency
     #[arg(long, default_value_t = 5)]
@@ -261,4 +263,28 @@ fn write(path: &Path, text: &str) -> Result<()> {
     fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
     println!("wrote {}", path.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    /// What clap checks for itself in debug builds alone.
+    #[test]
+    fn no_two_options_are_the_same() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn the_last_of_an_option_of_bench_wins() {
+        let given = "mutfork bench . --out x --at 1,2 --timeout 5 --at 4 --timeout 6";
+        let Sub::Bench(bench) = Cli::parse_from(given.split(' ')).command else {
+            panic!("it is bench");
+        };
+        assert_eq!(bench.concurrency, [4]);
+        assert_eq!(bench.settings.timeout.map(u64::from), Some(6));
+        assert_eq!(bench.settings.concurrency, None);
+    }
 }
