@@ -374,8 +374,8 @@ impl Virtax for MockVirtax {
         Ok(PROCESSORS)
     }
 
-    fn unanswered(&self) -> Vec<String> {
-        self.unanswered.names()
+    fn unanswered(&self) -> Vec<(Kind, String)> {
+        self.unanswered.all()
     }
 
     fn interrupted(&self) -> bool {

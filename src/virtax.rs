@@ -137,13 +137,10 @@ impl Unanswered {
         });
     }
 
-    /// The names of those that have not appeared, each with its kind.
-    pub fn names(&self) -> Vec<String> {
+    /// The names of those that have not appeared.
+    pub fn all(&self) -> Vec<(Kind, String)> {
         let all = self.0.lock().expect("lock poisoned");
-        let names = all
-            .iter()
-            .map(|(kind, name)| format!("{} {name}", kind.name()));
-        names.collect()
+        all.iter().cloned().collect()
     }
 }
 
@@ -248,7 +245,7 @@ pub trait Virtax: Sync {
 
     /// The things that were asked for without an answer and that no list has had
     /// since: each may still appear, and is in nobody's way until then.
-    fn unanswered(&self) -> Vec<String> {
+    fn unanswered(&self) -> Vec<(Kind, String)> {
         Vec::new()
     }
 

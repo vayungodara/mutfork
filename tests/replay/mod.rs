@@ -27,7 +27,7 @@ use mutfork::virtax::{
 use mutfork_guest::proto::agent::{
     NextAnswer, NextRequest, ProceedAnswer, ProceedRequest, StartAnswer, StartRequest, StatusAnswer,
 };
-use mutfork_guest::{Agent, Command, Event, SERVICE};
+use mutfork_guest::{Agent, Command, Event, PROTOCOL, SERVICE};
 use prost::Message;
 use tokio::net::UnixListener;
 use tokio::runtime::{self, Runtime};
@@ -60,6 +60,8 @@ pub struct Replay {
     databases: Box<Databases>,
     hook: Box<Hook>,
     on_capture: Box<OnCapture>,
+    /// What every agent says its version is.
+    protocol: u32,
     machines: Mutex<BTreeMap<String, Arc<Machine>>>,
     points: Mutex<BTreeMap<String, Captured>>,
 }
@@ -120,6 +122,7 @@ impl Replay {
             databases: Box::new(databases),
             hook: Box::new(Agent::after_start_from_point),
             on_capture: Box::new(|_| ()),
+            protocol: PROTOCOL,
             machines: Mutex::default(),
             points: Mutex::default(),
         }
@@ -129,6 +132,13 @@ impl Replay {
     #[allow(dead_code, reason = "only some of the tests with this module use it")]
     pub fn with_hook(mut self, hook: impl Fn(&Agent) + Send + Sync + 'static) -> Self {
         self.hook = Box::new(hook);
+        self
+    }
+
+    /// Makes every agent one of another version.
+    #[allow(dead_code, reason = "only some of the tests with this module use it")]
+    pub fn with_protocol(mut self, protocol: u32) -> Self {
+        self.protocol = protocol;
         self
     }
 
@@ -235,7 +245,11 @@ impl Replay {
                 agent.proceed(ProceedRequest::decode(request)?.mutant)?;
                 ProceedAnswer {}.encode_to_vec()
             }
-            "/mutfork.guest.Agent/Status" => StatusAnswer::from(agent.status()).encode_to_vec(),
+            "/mutfork.guest.Agent/Status" => {
+                let mut status = StatusAnswer::from(agent.status());
+                status.protocol = self.protocol;
+                status.encode_to_vec()
+            }
             _ => bail!("the agent has no {method}"),
         })
     }
@@ -336,7 +350,7 @@ impl Virtax for Replay {
         self.cluster.most_processors()
     }
 
-    fn unanswered(&self) -> Vec<String> {
+    fn unanswered(&self) -> Vec<(Kind, String)> {
         self.cluster.unanswered()
     }
 

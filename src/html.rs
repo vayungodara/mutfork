@@ -48,14 +48,18 @@ pub fn page(report: &Report) -> String {
 fn header(report: &Report) -> String {
     let config = &report.config;
     let started = report.started.duration_since(SystemTime::UNIX_EPOCH);
-    let how = match config.engine {
-        Engine::Legacy => "each in its own live fork of one running VM",
-        Engine::PgTemplate => {
-            "each on its own copy of the database, in one VM without a single fork"
+    let how = match (config.engine, report.decided(How::Rebuilt)) {
+        (Engine::Legacy, _) => "each in its own live fork of one running VM".to_owned(),
+        (Engine::PgTemplate, _) => {
+            "each on its own copy of the database, in one VM without a single fork".to_owned()
         }
-        Engine::MidTest => {
-            "in one build and one run of the tests, with a live fork of the VM wherever one \
-             first made a difference"
+        (Engine::MidTest, alone) => {
+            let one = "in one build and one run of the tests, with a live fork of the VM \
+                       wherever one first made a difference";
+            match alone {
+                0 => one.to_owned(),
+                _ => format!("{one}, but for {alone} built and tested alone"),
+            }
         }
     };
     format!(
@@ -525,6 +529,7 @@ mod tests {
         let page = page(&report);
         for part in [
             "in one build and one run of the tests",
+            "difference, but for 3 built and tested alone",
             "boot, setup and build, then reused by 4 forks",
             "Decided by",
             "<td>mid-test fork</td>",

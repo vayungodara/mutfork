@@ -39,6 +39,12 @@ const EXEC_GRACE: Duration = Duration::from_secs(30);
 /// moment to let a disk go.
 const CONFLICT_LIMIT: Duration = Duration::from_secs(10);
 const CONFLICT_PAUSE: Duration = Duration::from_millis(100);
+/// How long after the first signal another one is still the same request to stop:
+/// `timeout` and some CI systems send it to a program and to its group.
+const SAME_REQUEST: Duration = Duration::from_secs(1);
+/// How much of each of a command's two outputs is kept: its end. One that prints
+/// without an end would otherwise use up this computer's memory.
+const KEPT: usize = 4 << 20;
 /// What a shell adds to a signal's number for the exit code of what it ended.
 const SIGNALLED: i32 = 128;
 
@@ -126,17 +132,21 @@ impl SdkVirtax {
         let mut terminate = signal(SignalKind::terminate())?;
         let interrupted = self.interrupted.clone();
         self.runtime.spawn(async move {
-            let mut asked = async || {
+            let mut first = None;
+            loop {
                 tokio::select! {
                     _ = interrupt.recv() => {}
                     _ = terminate.recv() => {}
                 }
-            };
-            asked().await;
-            eprintln!("stopping, and removing what this run made; once more to leave it there");
-            interrupted.send_replace(true);
-            asked().await;
-            std::process::exit(130);
+                if is_asked_again(&mut first, Instant::now()) {
+                    std::process::exit(130);
+                }
+                if !interrupted.send_replace(true) {
+                    eprintln!(
+                        "stopping, and removing what this run made; once more to leave it there"
+                    );
+                }
+            }
         });
         Ok(())
     }
@@ -200,6 +210,11 @@ impl SdkVirtax {
     }
 }
 
+/// Whether a signal to stop is a second request, and not the first one once more.
+fn is_asked_again(first: &mut Option<Instant>, now: Instant) -> bool {
+    now.duration_since(*first.get_or_insert(now)) > SAME_REQUEST
+}
+
 impl fmt::Debug for SdkVirtax {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Not the client, which carries the key.
@@ -226,6 +241,15 @@ fn ready(disk: &::virtax::Disk) -> Result<(), Why> {
     match &disk.state {
         DiskState::Failed { why } => Err(Why::Failed(why.clone())),
         _ => Ok(()),
+    }
+}
+
+/// Adds to what a command has written, and forgets the start of too much.
+fn keep(written: &mut Vec<u8>, more: &[u8]) {
+    written.extend(more);
+    // Not every time, which would move it all for each piece.
+    if written.len() > 2 * KEPT {
+        written.drain(..written.len() - KEPT);
     }
 }
 
@@ -370,8 +394,8 @@ impl Virtax for SdkVirtax {
             let (mut output, mut errors) = (Vec::new(), Vec::new());
             let ended = loop {
                 match written.next().await.transpose()? {
-                    Some(Written::Output(bytes)) => output.extend(bytes),
-                    Some(Written::Errors(bytes)) => errors.extend(bytes),
+                    Some(Written::Output(bytes)) => keep(&mut output, &bytes),
+                    Some(Written::Errors(bytes)) => keep(&mut errors, &bytes),
                     Some(Written::Exited(ended)) => break ended,
                     Some(_) => {}
                     None => return Err(Why::Failed("it broke off without an end".to_owned())),
@@ -493,8 +517,8 @@ impl Virtax for SdkVirtax {
         })
     }
 
-    fn unanswered(&self) -> Vec<String> {
-        self.unanswered.names()
+    fn unanswered(&self) -> Vec<(Kind, String)> {
+        self.unanswered.all()
     }
 
     fn interrupted(&self) -> bool {
@@ -574,16 +598,17 @@ mod tests {
             Err::<(), _>(Why::Failed("no".into()))
         });
         assert!(refused.is_err());
-        assert_eq!(vx.unanswered(), ["point p"], "a refusal is an answer");
+        let waited_for = [(Kind::Point, "p".to_owned())];
+        assert_eq!(vx.unanswered(), waited_for, "a refusal is an answer");
         let listed = |kind| Resource {
             kind,
             id: "1".to_owned(),
             name: "p".to_owned(),
         };
         vx.unanswered.found(&[listed(Kind::Disk)]);
-        assert_eq!(vx.unanswered(), ["point p"], "this is another one");
+        assert_eq!(vx.unanswered(), waited_for, "this is another one");
         vx.unanswered.found(&[listed(Kind::Point)]);
-        assert_eq!(vx.unanswered(), [""; 0]);
+        assert_eq!(vx.unanswered(), []);
     }
 
     #[test]
@@ -618,6 +643,18 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_sent_twice_at_once_is_one_request() {
+        let start = Instant::now();
+        let mut first = None;
+        let mut again = |millis| {
+            let now = start + Duration::from_millis(millis);
+            is_asked_again(&mut first, now)
+        };
+        assert_eq!([again(0), again(1), again(900)], [false; 3]);
+        assert!(again(1100));
+    }
+
+    #[test]
     fn only_a_command_killed_at_its_timeout_has_timed_out() {
         let killed = |name: &str| Ended::Signal(name.to_owned());
         for name in ["kill", "KILL", "SIGKILL"] {
@@ -626,6 +663,20 @@ mod tests {
         assert_eq!(exit(&killed("kill"), false), Exit::Code(SIGNALLED));
         assert_eq!(exit(&killed("segv"), true), Exit::Code(SIGNALLED));
         assert_eq!(exit(&Ended::Code(101), true), Exit::Code(101));
+    }
+
+    #[test]
+    fn of_an_output_without_an_end_the_last_part_is_kept() {
+        let mut written = Vec::new();
+        for piece in 0..200_u32 {
+            keep(&mut written, &piece.to_le_bytes().repeat(KEPT / 40));
+            assert!(written.len() <= 2 * KEPT);
+        }
+        assert!(written.len() >= KEPT);
+        assert!(written.ends_with(&199_u32.to_le_bytes()));
+        let mut short = b"a".to_vec();
+        keep(&mut short, b"b");
+        assert_eq!(short, b"ab");
     }
 
     #[test]

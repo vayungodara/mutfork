@@ -364,23 +364,22 @@ fn one_vm_with_a_database_copy_for_each_mutant_agrees_with_forks() {
             if !command.starts_with("export SHOP=127.0.0.1:5432/shop_r1_") {
                 return cargo(&own, command);
             }
-            let limit = if command.contains("shop_r1_control") {
-                1800
-            } else {
-                10
-            };
-            let test = format!("; timeout -s KILL {limit} sh -c 'test'");
-            assert!(command.ends_with(&test), "{command}");
+            let test = "; timeout -s KILL 1 sh -c 'test'";
+            assert!(command.ends_with(test), "{command}");
             assert_eq!(databases.len(), 1, "the test has its copy");
             let ran = cargo(&own, "test")?;
             match ran.exit {
-                Exit::TimedOut => ended(Exit::Code(137)),
+                Exit::TimedOut => {
+                    thread::sleep(Duration::from_secs(1));
+                    ended(Exit::Code(137))
+                }
                 _ => Ok(ran),
             }
         })
     };
     let mut config = config(1);
     config.engine = Engine::PgTemplate;
+    config.timeout = Some(Duration::from_secs(1));
     config.database = Some("SHOP=me@127.0.0.1:5432/shop".to_owned());
     config.probes = 3;
     let report = runner::run(&vx, pricing(), &config).expect("the run finishes");

@@ -76,10 +76,11 @@ impl Database {
         let Self {
             user, host, port, ..
         } = self;
+        // What the machine's environment says of a server goes before `-h`.
         // Debian's own `psql` is a Perl script that looks for the real one. To start
         // Perl in a new fork would take longer than the query.
         format!(
-            "(for bin in /usr/lib/postgresql/*/bin; do PATH=$bin:$PATH; done; \
+            "(unset PGHOSTADDR PGSERVICE PGSERVICEFILE; for bin in /usr/lib/postgresql/*/bin; do PATH=$bin:$PATH; done; \
              exec psql -X -q -A -t -v ON_ERROR_STOP=1 -h {host} -p {port} -U {user} \
              -d {database} -c '{sql}')"
         )
@@ -184,6 +185,17 @@ fn times(memory: &str, workers: usize) -> Result<String> {
 /// Where a worker has its build.
 fn directory(worker: usize) -> String {
     format!("/mutfork-worker-{worker}")
+}
+
+/// The verdict of a command that `timeout` had this many seconds for. Tests may also
+/// end with its code before.
+fn judged(exit: Exit, took: Duration, seconds: u64) -> Outcome {
+    match exit {
+        Exit::Code(0) => Outcome::Survived,
+        Exit::Code(KILLED) if took >= Duration::from_secs(seconds) => Outcome::TimedOut,
+        Exit::Code(_) => Outcome::Killed,
+        Exit::TimedOut => Outcome::TimedOut,
+    }
 }
 
 fn quoted(command: &str) -> String {
@@ -322,18 +334,15 @@ impl OneVm<'_> {
                 ..
             } = &self.database;
             // Nothing else ends what the tests have started: this VM stays.
+            let seconds = timeout.as_secs().max(1);
             let test = format!(
-                "export {variable}={host}:{port}/{copy}; timeout -s KILL {} sh -c {}",
-                timeout.as_secs().max(1),
+                "export {variable}={host}:{port}/{copy}; timeout -s KILL {seconds} sh -c {}",
                 quoted(&self.config.test)
             );
             let tested = self.sh(&own, &test, timeout + TIMEOUT_GRACE)?;
-            timing.test = Some(testing.elapsed());
-            let outcome = match tested.exit {
-                Exit::Code(0) => Outcome::Survived,
-                Exit::Code(KILLED) | Exit::TimedOut => Outcome::TimedOut,
-                Exit::Code(_) => Outcome::Killed,
-            };
+            let took = testing.elapsed();
+            timing.test = Some(took);
+            let outcome = judged(tested.exit, took, seconds);
             Ok(Judged {
                 outcome,
                 output: tested.output,
@@ -407,6 +416,13 @@ mod tests {
         assert_eq!(times("2G", 3).unwrap(), "6G");
         assert_eq!(times("512M", 8).unwrap(), "4096M");
         assert!(times("much", 2).is_err());
+    }
+
+    #[test]
+    fn tests_that_end_with_the_code_of_a_kill_have_not_timed_out() {
+        let after = |millis| judged(Exit::Code(KILLED), Duration::from_millis(millis), 10);
+        assert_eq!(after(9_000), Outcome::Killed);
+        assert_eq!(after(10_050), Outcome::TimedOut);
     }
 
     #[test]

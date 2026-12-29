@@ -281,6 +281,7 @@ impl Report {
     pub fn json(&self) -> Value {
         let config = &self.config;
         let started = self.started.duration_since(SystemTime::UNIX_EPOCH);
+        let copies = config.engine == Engine::PgTemplate;
         json!({
             "schema": 2,
             "mutfork": env!("CARGO_PKG_VERSION"),
@@ -314,8 +315,9 @@ impl Report {
                 "build_ms": millis(self.prepared.build),
                 "capture_ms": millis(self.prepared.capture),
             },
-            "control": timing_json(&self.control),
-            "fork_latency": self.forks().as_ref().map(latency_json),
+            "control": timing_json(&self.control, copies),
+            "fork_latency": self.forks().filter(|_| !copies).as_ref().map(latency_json),
+            "copy_latency": self.forks().filter(|_| copies).as_ref().map(latency_json),
             "activation_latency": self.activations().as_ref().map(latency_json),
             "capture_latency": self.captures().as_ref().map(latency_json),
             "first_query_latency": Latency::of(self.first_queries.clone()).as_ref().map(latency_json),
@@ -375,15 +377,18 @@ fn tested_json(tested: &Tested) -> Value {
     value["killed_by"] = json!(tested.killed_by);
     value["how"] = json!(tested.how.label());
     value["worker"] = json!(tested.worker);
-    value["timing"] = timing_json(&tested.timing);
+    value["timing"] = timing_json(&tested.timing, tested.how == How::Copied);
     value
 }
 
-fn timing_json(timing: &Timing) -> Value {
+/// `copies` says that what was made for the mutant is a copy of the database, which
+/// must not pass for a fork.
+fn timing_json(timing: &Timing, copies: bool) -> Value {
     json!({
         "started_ms": millis(timing.started),
         "capture_ms": timing.capture.map(millis),
-        "fork_ms": timing.fork.map(millis),
+        "fork_ms": timing.fork.filter(|_| !copies).map(millis),
+        "copy_ms": timing.fork.filter(|_| copies).map(millis),
         "active_ms": timing.active.map(millis),
         "build_ms": timing.build.map(millis),
         "test_ms": timing.test.map(millis),
@@ -713,6 +718,21 @@ pub(crate) mod tests {
         assert_eq!(mutants[3]["timing"]["test_ms"], Value::Null);
         assert_eq!(mutants[4]["error"], "the cluster <went> away");
         assert_eq!(mutants[4]["timing"]["fork_ms"], Value::Null);
+    }
+
+    #[test]
+    fn a_copy_of_a_database_does_not_pass_for_a_fork() {
+        let mut report = sample();
+        report.config.engine = Engine::PgTemplate;
+        report.tested[0].how = How::Copied;
+        let json = report.json();
+        assert_eq!(json["fork_latency"], Value::Null);
+        assert_eq!(json["copy_latency"]["p50_ms"], 250.0);
+        let timing = &json["mutants"][0]["timing"];
+        assert_eq!(
+            (&timing["fork_ms"], &timing["copy_ms"]),
+            (&Value::Null, &json!(100.0))
+        );
     }
 
     #[test]

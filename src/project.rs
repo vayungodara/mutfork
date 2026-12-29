@@ -8,8 +8,9 @@ use tar::{Builder, HeaderMode};
 
 use crate::mutate::{self, Mutant};
 
-/// Names never sent to a machine: build output, history and local secrets.
-const LEFT_OUT: [&str; 3] = ["target", ".git", ".env"];
+/// Names never sent to a machine: build output, history, and the state of a cluster,
+/// which has its keys. Nor is any whose name starts with `.env`.
+const LEFT_OUT: [&str; 3] = ["target", ".git", ".virtax-state"];
 
 /// Lists the project's files, relative to it and sorted, without the names above.
 ///
@@ -31,7 +32,7 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<String>) -> Result<()> {
             .file_name()
             .into_string()
             .map_err(|name| anyhow!("{} has a name that is not UTF-8", dir.join(name).display()))?;
-        if LEFT_OUT.contains(&name.as_str()) {
+        if LEFT_OUT.contains(&name.as_str()) || name.starts_with(".env") {
             continue;
         }
         let kind = entry.file_type().with_context(unreadable)?;
@@ -106,8 +107,33 @@ pub fn archive(root: &Path, files: &[String]) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 mod tests {
-    use super::is_mutable;
+    use std::{env, process};
+
+    use super::*;
+
+    #[test]
+    fn what_is_secret_or_built_is_not_sent() {
+        let root = env::temp_dir().join(format!("mutfork-files-{}", process::id()));
+        for file in [
+            "Cargo.toml",
+            "src/lib.rs",
+            ".env",
+            ".env.local",
+            ".virtax-state/api-key",
+            "deploy/.virtax-state/api-key",
+            "target/debug/a",
+            ".git/config",
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        let sent = files(&root).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(sent, ["Cargo.toml", "src/lib.rs"]);
+    }
 
     #[test]
     fn only_shipped_rust_code_is_mutated() {

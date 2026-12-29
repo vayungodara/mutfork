@@ -35,7 +35,7 @@ const SWEEPS: u32 = 5;
 const SWEEP_PAUSE: Duration = Duration::from_millis(500);
 /// How long the end of a run waits for things that were asked for without an
 /// answer, to remove them when they appear after all.
-const LATE_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const LATE_LIMIT: Duration = Duration::from_secs(30);
 
 /// How the mutants are tried. Every engine gives every mutant the same verdict.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, ValueEnum)]
@@ -95,6 +95,13 @@ pub struct Config {
     pub probes: usize,
 }
 
+/// Everything of a project that is sent to a machine: its files, as an archive.
+pub(crate) fn packed(root: &Path) -> Result<(Vec<String>, Vec<u8>)> {
+    let files = project::files(root)?;
+    let archive = project::archive(root, &files)?;
+    Ok((files, archive))
+}
+
 /// Tests every mutant of the project, and removes all it made on the cluster.
 ///
 /// # Errors
@@ -103,17 +110,16 @@ pub struct Config {
 /// the tests do not pass without a mutation. A failure in one fork is that
 /// mutant's [`Outcome::Error`] instead.
 pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
-    let files = project::files(root)?;
+    let (files, archive) = packed(root)?;
     let mutants = project::mutants(root, &files)?;
     if mutants.is_empty() {
         bail!("found nothing to mutate in {}", root.display());
     }
-    let archive = project::archive(root, &files)?;
     let name = root.canonicalize()?;
     let name = name.file_name().unwrap_or_default().to_string_lossy();
     eprintln!("run {}: {} mutants", config.run, mutants.len());
 
-    let made = Made::by(vx, &config.run);
+    let made = Made::by(vx, &config.run)?;
     let measured = match config.engine {
         Engine::Legacy => measure(vx, config, &archive, &mutants),
         Engine::MidTest => midtest::measure(vx, config, root, &files, &archive, &mutants),
@@ -151,16 +157,23 @@ struct Made<'a> {
 /// How often a run's end has to find nothing left, one time after the other, before
 /// it believes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Looks {
+pub(crate) enum Looks {
     Once,
     /// With a pause between: a call that broke off may still be doing its work.
     Twice,
 }
 
 impl<'a> Made<'a> {
-    fn by(vx: &'a dyn Virtax, run: &'a str) -> Self {
+    /// Begins with nothing: what has this run's name already is another's, and would
+    /// be removed with it.
+    fn by(vx: &'a dyn Virtax, run: &'a str) -> Result<Self> {
+        for kind in Kind::TEARDOWN {
+            if let Some(one) = vx.list(kind)?.iter().find(|one| is_of(run, &one.name)) {
+                bail!("there is a run {run} already: the cluster has {}", one.name);
+            }
+        }
         let removed = false;
-        Self { vx, run, removed }
+        Ok(Self { vx, run, removed })
     }
 
     /// Removes it, and gives how many things are left, if the cluster says.
@@ -213,14 +226,15 @@ fn measure(vx: &dyn Virtax, config: &Config, archive: &[u8], mutants: &[Mutant])
 /// Removes all a run made, again until nothing is left, and gives how many
 /// things still are: `None` when the cluster does not say, or when one that it
 /// never answered about has not appeared by `late` and may do so yet.
-fn sweep(vx: &dyn Virtax, run: &str, looks: Looks, late: Duration) -> Option<usize> {
+pub(crate) fn sweep(vx: &dyn Virtax, run: &str, looks: Looks, late: Duration) -> Option<usize> {
     let started = Instant::now();
     let wanted = if looks == Looks::Twice { 2 } else { 1 };
     let (mut empty, mut failed) = (0, 0);
     let (left, why) = loop {
         let cleaned = clean(vx, Some(run));
         let left = left(vx, run);
-        let unanswered = vx.unanswered();
+        let mut unanswered = vx.unanswered();
+        unanswered.retain(|(_, name)| is_of(run, name));
         if left != Some(0) {
             (empty, failed) = (0, failed + 1);
             if failed == SWEEPS {
@@ -232,7 +246,9 @@ fn sweep(vx: &dyn Virtax, run: &str, looks: Looks, late: Duration) -> Option<usi
                 return left;
             }
         } else if started.elapsed() > late {
-            let names = unanswered.join(", ");
+            let names = unanswered.iter();
+            let names = names.map(|(kind, name)| format!("{} {name}", kind.name()));
+            let names = names.collect::<Vec<_>>().join(", ");
             let why = format!("the cluster never said whether it made {names}");
             break (None, Some(why));
         }
@@ -247,10 +263,9 @@ fn sweep(vx: &dyn Virtax, run: &str, looks: Looks, late: Duration) -> Option<usi
 
 /// How many things of a run there are on the cluster, if it says.
 pub(crate) fn left(vx: &dyn Virtax, run: &str) -> Option<usize> {
-    let prefix = resource_name(run, "");
     Kind::TEARDOWN.into_iter().try_fold(0, |count, kind| {
         let listed = vx.list(kind).ok()?;
-        let ours = listed.iter().filter(|one| one.name.starts_with(&prefix));
+        let ours = listed.iter().filter(|one| is_of(run, &one.name));
         Some(count + ours.count())
     })
 }
@@ -261,8 +276,10 @@ pub(crate) fn left(vx: &dyn Virtax, run: &str) -> Option<usize> {
 ///
 /// Fails when something could not be listed or removed, after trying the rest.
 pub fn clean(vx: &dyn Virtax, run: Option<&str>) -> Result<Vec<Resource>> {
-    let prefix = run.map_or("mutfork-".to_owned(), |run| resource_name(run, ""));
-    remove_named(vx, |name| name.starts_with(&prefix))
+    remove_named(vx, |name| match run {
+        Some(run) => is_of(run, name),
+        None => name.starts_with("mutfork-"),
+    })
 }
 
 /// Removes everything whose name is wanted, users before what they use.
@@ -292,6 +309,21 @@ fn remove_named(vx: &dyn Virtax, wanted: impl Fn(&str) -> bool) -> Result<Vec<Re
 
 pub(crate) fn resource_name(run: &str, role: &str) -> String {
     format!("mutfork-{run}-{role}")
+}
+
+/// The id of one run of a benchmark, which itself has an id like a run's.
+pub(crate) fn trial_id(bench: &str, number: usize) -> String {
+    format!("{bench}t{number}")
+}
+
+/// Whether a thing with this name is the run's, or that of any run of the benchmark.
+fn is_of(run: &str, name: &str) -> bool {
+    let rest = name.strip_prefix("mutfork-");
+    let Some(rest) = rest.and_then(|rest| rest.strip_prefix(run)) else {
+        return false;
+    };
+    let trial = rest.strip_prefix('t').and_then(|rest| rest.split_once('-'));
+    rest.starts_with('-') || trial.is_some_and(|(number, _)| number.parse::<usize>().is_ok())
 }
 
 /// The VM that every other one of a run comes from.
@@ -777,12 +809,16 @@ mod tests {
 
     /// Asks for a copy of a disk, without an answer.
     fn ask_for_a_copy(vx: MockVirtax) -> MockVirtax {
+        ask_for_a_copy_in("r1", vx)
+    }
+
+    fn ask_for_a_copy_in(run: &str, vx: MockVirtax) -> MockVirtax {
         let vx = vx.with_fault(|call, _| match call {
             Call::CopyDisk => Err(Error::new("copy", Why::TimedOut(Duration::ZERO)).into()),
             _ => Ok(()),
         });
-        let disk = vx.create_disk_from_image("mutfork-r1-boot", "rust");
-        let copy = vx.copy_disk("mutfork-r1-m1", &disk.unwrap());
+        let disk = vx.create_disk_from_image(&resource_name(run, "boot"), "rust");
+        let copy = vx.copy_disk(&resource_name(run, "m1"), &disk.unwrap());
         assert!(!copy.unwrap_err().is_answer());
         vx
     }
@@ -793,7 +829,7 @@ mod tests {
         let vx = MockVirtax::new(|_, _| bail!("no commands here")).with_late_copies(5);
         let vx = ask_for_a_copy(vx);
         assert_eq!(sweep(&vx, "r1", Looks::Twice, LATE_LIMIT), Some(0));
-        assert_eq!(vx.unanswered(), [""; 0]);
+        assert_eq!(vx.unanswered(), []);
         assert_eq!(vx.list(Kind::Disk).unwrap(), []);
     }
 
@@ -801,7 +837,49 @@ mod tests {
     fn a_thing_that_may_still_appear_is_not_reported_as_removed() {
         let vx = ask_for_a_copy(MockVirtax::new(|_, _| bail!("no commands here")));
         assert_eq!(sweep(&vx, "r1", Looks::Twice, Duration::ZERO), None);
-        assert_eq!(vx.unanswered(), ["disk mutfork-r1-m1"]);
+        assert_eq!(vx.unanswered(), [(Kind::Disk, "mutfork-r1-m1".to_owned())]);
+        // It is in the way of no other run.
+        assert_eq!(sweep(&vx, "r2", Looks::Twice, Duration::ZERO), Some(0));
+    }
+
+    /// Another run of the benchmark sees it first, and leaves it.
+    #[test]
+    fn a_copy_that_comes_after_its_run_goes_at_the_end_of_the_benchmark() {
+        let vx = MockVirtax::new(|_, _| bail!("no commands here")).with_late_copies(4);
+        let vx = ask_for_a_copy_in("r1t1", vx);
+        assert_eq!(sweep(&vx, "r1t1", Looks::Once, Duration::ZERO), None);
+        assert_eq!(sweep(&vx, "r1t2", Looks::Twice, Duration::ZERO), Some(0));
+        assert_eq!(vx.list(Kind::Disk).unwrap().len(), 1);
+        assert_eq!(sweep(&vx, "r1", Looks::Once, Duration::ZERO), Some(0));
+        assert_eq!(vx.list(Kind::Disk).unwrap(), []);
+    }
+
+    #[test]
+    fn a_run_does_not_begin_where_another_has_its_name() {
+        let vx = MockVirtax::new(|_, _| bail!("no commands here"));
+        vx.create_network("mutfork-r1-net").unwrap();
+        let refused = Made::by(&vx, "r1").err().unwrap();
+        assert!(refused.to_string().contains("mutfork-r1-net"));
+        assert_eq!(vx.list(Kind::Network).unwrap().len(), 1);
+        assert!(Made::by(&vx, "r2").is_ok());
+    }
+
+    #[test]
+    fn a_benchmark_has_what_its_runs_have() {
+        for name in ["mutfork-ab-m1", "mutfork-abt1-m1", "mutfork-abt12-net"] {
+            assert!(is_of("ab", name), "{name}");
+        }
+        for name in [
+            "mutfork-abc-m1",
+            "mutfork-abt-m1",
+            "mutfork-ab1-m1",
+            "mutfork-ab",
+            "ab-m1",
+        ] {
+            assert!(!is_of("ab", name), "{name}");
+        }
+        assert!(is_of(&trial_id("ab", 1), "mutfork-abt1-m1"));
+        assert!(!is_of(&trial_id("ab", 1), "mutfork-abt12-m1"));
     }
 
     #[test]

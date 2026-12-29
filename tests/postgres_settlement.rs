@@ -62,9 +62,11 @@ impl DatabaseCopy {
 impl Drop for DatabaseCopy {
     fn drop(&mut self) {
         // The first way fails while autovacuum is in it, which the second one ends.
-        let dropped = [" WITH (FORCE)", ""].iter().any(|how| {
+        // Never with a panic, which would end a test that has failed without a word.
+        let dropped = [" WITH (FORCE)", ""].repeat(3).iter().any(|how| {
             let sql = format!("DROP DATABASE {}{how}", self.name);
-            connect("postgres").query(&sql, &[]).is_ok()
+            let pg = Pg::connect(&format!("{SERVER}/postgres"), "desk");
+            pg.and_then(|mut pg| pg.query(&sql, &[])).is_ok()
         });
         if !dropped {
             eprintln!("the database {} is still there", self.name);

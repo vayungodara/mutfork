@@ -9,7 +9,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 use crate::report::{Latency, Outcome, Report, Timing, counted, human, latency_json, millis};
-use crate::runner::{self, Config, Engine};
+use crate::runner::{self, Config, Engine, LATE_LIMIT, Looks};
 use crate::virtax::Virtax;
 
 /// What to compare.
@@ -51,6 +51,27 @@ pub fn run(
     plan: &Plan,
     mut each: impl FnMut(&Trial) -> Result<()>,
 ) -> Result<Vec<Trial>> {
+    let packed = runner::packed(root)?;
+    let trials = run_all(vx, root, config, plan, |mut trial| {
+        // Runs of two projects cannot be compared.
+        if runner::packed(root)? != packed {
+            trial.report = Err("the project was changed while the benchmark ran".to_owned());
+        }
+        each(&trial)?;
+        Ok(trial)
+    });
+    // What a run was not told of may have appeared since it ended.
+    runner::sweep(vx, &config.run, Looks::Once, LATE_LIMIT);
+    trials
+}
+
+fn run_all(
+    vx: &dyn Virtax,
+    root: &Path,
+    config: &Config,
+    plan: &Plan,
+    mut each: impl FnMut(Trial) -> Result<Trial>,
+) -> Result<Vec<Trial>> {
     let mut trials = Vec::new();
     let all = plan.trials * plan.concurrency.len() * plan.engines.len();
     for round in 0..plan.trials {
@@ -60,7 +81,7 @@ pub fn run(
                 let number = trials.len() + 1;
                 eprintln!("\n[{number}/{all}] {} -j {concurrency}", engine.name());
                 let config = Config {
-                    run: format!("{}t{number}", config.run),
+                    run: runner::trial_id(&config.run, number),
                     engine,
                     concurrency,
                     ..config.clone()
@@ -83,8 +104,7 @@ pub fn run(
                     report: report.map_err(|error| format!("{error:#}")),
                     left,
                 };
-                each(&trial)?;
-                trials.push(trial);
+                trials.push(each(trial)?);
             }
         }
     }
@@ -107,6 +127,8 @@ struct Cell<'a> {
     concurrency: usize,
     failed: usize,
     reports: Vec<&'a Report>,
+    /// Whether they all have the mutants and the verdicts of the reference.
+    agrees: bool,
 }
 
 /// The middle and both ends of a few runs' times.
@@ -138,10 +160,12 @@ impl Spread {
 }
 
 impl Cell<'_> {
-    /// Whether each of its runs ended and tried every mutant. A run that did not has
-    /// done less, and its time is no time to compare.
+    /// Whether each of its runs ended, tried every mutant and came to the right
+    /// verdicts. One that did not has done something else, and its time is no time to
+    /// compare.
     fn is_whole(&self) -> bool {
-        self.failed == 0 && self.reports.iter().all(|report| report.errors() == 0)
+        let is_whole = |report: &&Report| report.errors() == 0;
+        self.failed == 0 && self.agrees && self.reports.iter().all(is_whole)
     }
 
     fn wall(&self) -> Option<Spread> {
@@ -159,6 +183,11 @@ impl Cell<'_> {
         samples: impl Fn(&Report) -> I,
     ) -> Option<Latency> {
         Latency::of(self.reports.iter().flat_map(|one| samples(one)).collect())
+    }
+
+    /// Whether what it makes for a mutant is a copy of the database, and no fork.
+    fn copies(&self) -> bool {
+        self.engine == Engine::PgTemplate
     }
 
     fn forks(&self) -> Option<Latency> {
@@ -188,9 +217,26 @@ fn timings(report: &Report, step: impl Fn(&Timing) -> Option<Duration>) -> Vec<D
     tested.filter_map(|one| step(&one.timing)).collect()
 }
 
+/// What one run came to differently from another, in words.
+fn differences(report: &Report, reference: &Report) -> Vec<String> {
+    // With all of the source, as another one may have an operator in the same place.
+    let mutants = report.tested.iter().map(|one| &one.mutant);
+    if !mutants.eq(reference.tested.iter().map(|one| &one.mutant)) {
+        return vec!["other mutants".to_owned()];
+    }
+    let both = report.tested.iter().zip(&reference.tested);
+    let differ = both.filter(|(one, meant)| one.outcome != meant.outcome);
+    let differ = differ.map(|(one, meant)| {
+        let (is, meant) = (one.outcome.label(), meant.outcome.label());
+        format!("{} is {is} and not {meant}", one.mutant)
+    });
+    differ.collect()
+}
+
 impl Summary<'_> {
     fn cells(&self) -> Vec<Cell<'_>> {
         let mut cells: Vec<Cell> = Vec::new();
+        let reference = self.reference().map(|(_, report)| report);
         for trial in self.trials {
             let kind = (trial.engine, trial.concurrency);
             let known = cells
@@ -204,13 +250,19 @@ impl Summary<'_> {
                         concurrency: trial.concurrency,
                         failed: 0,
                         reports: Vec::new(),
+                        agrees: true,
                     });
                     cells.len() - 1
                 }
             };
+            let cell = &mut cells[index];
             match &trial.report {
-                Ok(report) => cells[index].reports.push(report),
-                Err(_) => cells[index].failed += 1,
+                Ok(report) => {
+                    let agrees = reference.is_some_and(|one| differences(report, one).is_empty());
+                    cell.agrees &= agrees;
+                    cell.reports.push(report);
+                }
+                Err(_) => cell.failed += 1,
             }
         }
         cells.sort_by_key(|cell| (cell.concurrency, order(cell.engine)));
@@ -234,31 +286,12 @@ impl Summary<'_> {
         let Some((_, reference)) = self.reference() else {
             return Vec::new();
         };
-        let mutants = |report: &Report| -> Vec<String> {
-            let tested = report.tested.iter();
-            tested.map(|one| one.mutant.to_string()).collect()
-        };
-        let all = mutants(reference);
         let mut found = Vec::new();
         for (trial, report) in self.reports() {
-            if mutants(report) != all {
-                let engine = trial.engine.name();
-                let (at, number) = (trial.concurrency, trial.number);
-                found.push(format!("{engine} -j {at}, run {number}: other mutants"));
-                continue;
-            }
-            for (one, meant) in report.tested.iter().zip(&reference.tested) {
-                if one.outcome != meant.outcome {
-                    found.push(format!(
-                        "{} -j {}, run {}: {} is {} and not {}",
-                        trial.engine.name(),
-                        trial.concurrency,
-                        trial.number,
-                        one.mutant,
-                        one.outcome.label(),
-                        meant.outcome.label(),
-                    ));
-                }
+            let (engine, at) = (trial.engine.name(), trial.concurrency);
+            for difference in differences(report, reference) {
+                let number = trial.number;
+                found.push(format!("{engine} -j {at}, run {number}: {difference}"));
             }
         }
         found
@@ -309,7 +342,9 @@ impl Summary<'_> {
                 "speedup_over_legacy": rounded(Self::speedup(&cells, cell, Engine::Legacy)),
                 "speedup_over_pg_template":
                     rounded(Self::speedup(&cells, cell, Engine::PgTemplate)),
-                "fork_latency": latency(cell.forks()),
+                // For `pg-template` not of a VM, but of a database.
+                "fork_latency": latency(cell.forks().filter(|_| !cell.copies())),
+                "copy_latency": latency(cell.forks().filter(|_| cell.copies())),
                 "capture_latency": latency(cell.captures()),
                 "activation_latency": latency(cell.activations()),
                 "first_query_latency": latency(cell.first_queries()),
@@ -354,7 +389,8 @@ impl Summary<'_> {
         line("");
         line("All mutants, from the first one started to the last one removed. The VM that");
         line("they come from is prepared before. Median of the runs, with the least and the most.");
-        line("There is no comparison with runs that failed or left a mutant untried.");
+        line("There is no comparison with runs that failed, that left a mutant untried, or whose");
+        line("verdicts are not those of the reference below.");
         line("");
         line(
             "| Engine | -j | Runs | Wall clock | Least to most | Over `pg-template` | Over `legacy` |",
@@ -394,9 +430,14 @@ impl Summary<'_> {
         line("`CREATE DATABASE ... TEMPLATE` took. *Mutant on* is from the same moment until the");
         line("fork's tests go on as the mutant. *First query* is from asking for a fork, or a");
         line("copy, until `SELECT 1` came back from the database in it, in forks made for that");
-        line("alone after the mutants. *Capture* is how long the tests stood still for a point.");
+        line(
+            "alone after the mutants. *Capture* is from asking for a point until it is there; the",
+        );
+        line("tests stand still that long, and before it as long as no fork is free.");
         line("");
-        line("| Engine | -j | Fork | Mutant on | First query | Capture | One mutant, all steps |");
+        line(
+            "| Engine | -j | Fork or copy | Mutant on | First query | Capture | One mutant, all steps |",
+        );
         line("|---|--:|--:|--:|--:|--:|--:|");
         let shown = |latency: Option<Latency>| {
             latency.map_or("–".to_owned(), |one| {
@@ -510,6 +551,7 @@ fn order(engine: Engine) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mutate;
     use crate::report::tests::sample;
 
     fn trial(engine: Engine, number: usize, wall: u64) -> Trial {
@@ -575,6 +617,25 @@ mod tests {
         assert!(!summary(&differs).is_clean());
         let shown = summary(&differs).markdown();
         assert!(shown.contains("is survived and not killed"), "{shown}");
+
+        let json = summary(&differs).json();
+        assert_eq!(json["cells"][1]["speedup_over_legacy"], Value::Null);
+
+        let mut edited = trials.clone();
+        if let Ok(report) = &mut edited[1].report {
+            let source = "// All.\nfn f(a: i64, b: i64) -> i64 {\n    a + b\n}\n";
+            let mutant = mutate::find("src/lib.rs", source)
+                .expect("it is parsed")
+                .remove(0);
+            let label = report.tested[0].mutant.to_string();
+            report.tested[0].mutant = mutant;
+            assert_eq!(
+                report.tested[0].mutant.to_string(),
+                label,
+                "it looks the same"
+            );
+        }
+        assert!(!summary(&edited).is_clean());
 
         let mut fewer = trials.clone();
         if let Ok(report) = &mut fewer[1].report {

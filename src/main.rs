@@ -1,9 +1,10 @@
 //! The `mutfork` command line.
 
 use std::fs;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
-use std::time::{Duration, SystemTime};
+use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -106,9 +107,18 @@ struct Cluster {
 }
 
 impl Cluster {
-    fn connect(self) -> Result<SdkVirtax> {
+    /// Connects to it, to send it this project if any.
+    fn connect(self, project: Option<&Path>) -> Result<SdkVirtax> {
         let key = match self.api_key_file {
             Some(path) => {
+                if let Some(project) = project
+                    && path.canonicalize()?.starts_with(project.canonicalize()?)
+                {
+                    bail!(
+                        "{} is in the project, and would be sent to every VM: keep it elsewhere",
+                        path.display()
+                    );
+                }
                 let key = fs::read_to_string(&path)
                     .with_context(|| format!("cannot read {}", path.display()))?;
                 Some(key.trim().to_owned())
@@ -130,8 +140,12 @@ fn main() -> Result<ExitCode> {
             }
             let baseline = run.baseline.as_deref().map(wall_of).transpose()?;
             let settings = run.settings.or(Settings::load(&run.project)?);
-            let config = settings.config(run_id()?);
-            let mut report = runner::run(&run.cluster.connect()?, &run.project, &config)?;
+            let config = settings.config(run_id());
+            let mut report = runner::run(
+                &run.cluster.connect(Some(&run.project))?,
+                &run.project,
+                &config,
+            )?;
             report.baseline = baseline;
             println!("\n{report}");
             if let Some(path) = &run.json {
@@ -154,7 +168,7 @@ fn main() -> Result<ExitCode> {
         }
         Sub::Clean(clean) => {
             // `--run` is there whenever `--all` is not: clap sees to it.
-            let removed = runner::clean(&clean.cluster.connect()?, clean.run.as_deref())?;
+            let removed = runner::clean(&clean.cluster.connect(None)?, clean.run.as_deref())?;
             for one in &removed {
                 println!("removed {} {}", one.kind.name(), one.name);
             }
@@ -172,7 +186,7 @@ fn compare(bench: Bench) -> Result<ExitCode> {
         bail!("there is nothing to run with a 0 in --at or --trials");
     }
     let settings = bench.settings.or(Settings::load(&bench.project)?);
-    let mut config = settings.config(run_id()?);
+    let mut config = settings.config(run_id());
     config.probes = bench.probes;
     let engines = match (&*bench.engines, &config.database) {
         ([], Some(_)) => vec![Engine::PgTemplate, Engine::Legacy, Engine::MidTest],
@@ -186,7 +200,7 @@ fn compare(bench: Bench) -> Result<ExitCode> {
     };
     let runs = bench.out.join("runs");
     fs::create_dir_all(&runs).with_context(|| format!("cannot make {}", runs.display()))?;
-    let vx = bench.cluster.connect()?;
+    let vx = bench.cluster.connect(Some(&bench.project))?;
     let virtax = vx.version()?;
     let trials = bench::run(&vx, &bench.project, &config, &plan, |trial| {
         let Ok(report) = &trial.report else {
@@ -213,10 +227,11 @@ fn compare(bench: Bench) -> Result<ExitCode> {
     })
 }
 
-/// A name for this run that no other run on this computer has.
-fn run_id() -> Result<String> {
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
-    Ok(format!("{:x}x{:x}", now.as_secs(), process::id()))
+/// A name for this run that no other run has, on this computer or another: whatever
+/// has it on the cluster is removed at the end.
+fn run_id() -> String {
+    // The standard library's only random numbers: 64 bits from the system.
+    format!("{:016x}", RandomState::new().build_hasher().finish())
 }
 
 /// The wall clock of an earlier run, from its JSON report.

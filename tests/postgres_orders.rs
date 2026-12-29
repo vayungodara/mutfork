@@ -61,6 +61,7 @@ impl Drop for DatabaseCopy {
     fn drop(&mut self) {
         // The first way fails while autovacuum is in it, which the second one ends.
         let dropped = [" WITH (FORCE)", ""]
+            .repeat(3)
             .iter()
             .any(|how| admin(&format!("DROP DATABASE {}{how}", self.name)).is_ok());
         if !dropped {
@@ -70,8 +71,7 @@ impl Drop for DatabaseCopy {
 }
 
 fn admin(sql: &str) -> std::io::Result<()> {
-    let pg = Pg::connect(&format!("{SERVER}/postgres"), "shop");
-    let mut pg = pg.expect("PostgreSQL runs: see examples/postgres-orders/setup.sh");
+    let mut pg = Pg::connect(&format!("{SERVER}/postgres"), "shop")?;
     pg.query(sql, &[]).map(drop)
 }
 

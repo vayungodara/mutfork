@@ -200,12 +200,29 @@ fn numbers() {
     let (project, machines) = project_of("midtest-mute", source, tests);
     let vx = with_agent(cluster(&machines));
     let mut config = config();
-    config.test = "ulimit -n 64; cargo test --offline && cargo test --offline".to_owned();
-    let report = runner::run(&vx, &project, &config).expect("the run finishes");
-    let Outcome::Error(why) = &report.tested[0].outcome else {
-        panic!("{:?}", report.tested[0].outcome);
-    };
-    assert!(why.contains("could not ask the agent"), "{why}");
+    for test in [
+        "ulimit -n 64; cargo test --offline && cargo test --offline",
+        // Nor can it leave a mark for the agent there.
+        "cargo test --offline && if [ -e $MUTFORK_HOOK.full ]; then \
+         MUTFORK_HOOK=/nowhere/hook cargo test --offline; fi",
+    ] {
+        config.test = test.to_owned();
+        let report = runner::run(&vx, &project, &config).expect("the run finishes");
+        let Outcome::Error(why) = &report.tested[0].outcome else {
+            panic!("{test}: {:?}", report.tested[0].outcome);
+        };
+        assert!(why.contains("could not ask the agent"), "{why}");
+        assert_nothing_left(&vx);
+    }
+}
+
+#[test]
+fn an_agent_of_another_mutfork_is_refused() {
+    let (project, machines) = project("midtest-old");
+    let vx = with_agent(cluster(&machines)).with_protocol(1);
+    let error = runner::run(&vx, &project, &config()).expect_err("it is another one");
+    let error = format!("{error:#}");
+    assert!(error.contains("speaks version 1"), "{error}");
     assert_nothing_left(&vx);
 }
 
