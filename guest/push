@@ -1,0 +1,36 @@
+#!/bin/sh
+# Builds the guest service as one static program, pushes it as an image that
+# holds nothing else, and prints the lines that cluster.toml needs for it.
+#
+#   guest/push registry.example.com/mutfork-guest
+#
+# Needs crane (https://github.com/google/go-containerregistry), and a registry
+# that every worker of the cluster reaches. AGENT=PATH pushes a program that is
+# built already.
+set -eu
+repository=${1:?usage: guest/push REGISTRY/REPOSITORY}
+crane=${CRANE:-crane}
+
+if [ -z "${AGENT:-}" ]; then
+    cd "$(dirname "$0")/.."
+    target=$(uname -m)-unknown-linux-musl
+    cargo build --release --locked -p mutfork-guest --target "$target"
+    AGENT=${CARGO_TARGET_DIR:-target}/$target/release/mutfork-guest
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/bin"
+install -m 755 "$AGENT" "$work/bin/mutfork-guest"
+tar -C "$work" --owner=0 --group=0 --mtime=@0 -cf "$work/agent.tar" bin
+# Named by what is in it, so that a changed agent is a changed cluster.toml.
+image=$repository:$(sha256sum "$AGENT" | cut -c 1-12)
+"$crane" append -f "$work/agent.tar" -t "$image" >/dev/null
+
+cat <<END
+[[cluster.guest_services]]
+name = "mutfork"
+image = "$image"
+command = ["/bin/mutfork-guest"]
+hooks = ["after-start-from-point"]
+END

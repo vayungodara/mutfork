@@ -1,0 +1,42 @@
+// SPDX-FileCopyrightText: 2026 Azin Tech Operating Company B.V.
+// SPDX-License-Identifier: Apache-2.0
+//
+// From Virtax 0.1.25, guest/init/proto/virtax/init/guest.proto. Changed: the
+// enum Hook stands here, not in init.proto, whose other messages are not used.
+syntax = "proto3";
+
+package virtax.init;
+
+service Guest {
+  rpc Configure(ConfigureRequest) returns (ConfigureAnswer);
+  rpc Hook(HookRequest) returns (HookAnswer);
+}
+
+enum Hook {
+  HOOK_BEFORE_CAPTURE = 0;
+  HOOK_AFTER_START_FROM_POINT = 1;
+  HOOK_AFTER_WAKE = 2;
+}
+
+enum Why {
+  WHY_STARTED = 0;
+  WHY_CONFIG_CHANGED = 1;
+}
+
+message ConfigureRequest {
+  string config = 1;
+  string machine = 2;
+  Why why = 3;
+}
+
+message ConfigureAnswer {
+  bool configured = 1;
+}
+
+message HookRequest {
+  virtax.init.Hook moment = 1;
+}
+
+message HookAnswer {
+  bool done = 1;
+}

@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package mutfork.guest;
+
+// What `mutfork run --engine midtest` asks of the agent inside its machines, as
+// calls of the guest service `mutfork`. Every call may be made again when its
+// answer was lost: the second one changes nothing.
+service Agent {
+  // Starts the tests. A machine runs one command at a time.
+  rpc Start(StartRequest) returns (StartAnswer);
+  // Waits for what happens next to the tests.
+  rpc Next(NextRequest) returns (NextAnswer);
+  // Lets the tests go on, unmutated, from the mutant that Next said they reached.
+  rpc Proceed(ProceedRequest) returns (ProceedAnswer);
+  rpc Status(StatusRequest) returns (StatusAnswer);
+}
+
+message StartRequest {
+  // Run by `sh -c`.
+  string command = 1;
+  string cwd = 2;
+  // All of its environment: the agent's own has only PATH.
+  map<string, bytes> env = 3;
+  uint32 uid = 4;
+  uint32 gid = 5;
+  // Whether the tests stop at each mutant they reach for the first time, until
+  // Proceed. If not, they run unmutated and the agent only notes the mutants.
+  bool hold = 6;
+}
+
+message StartAnswer {}
+
+message NextRequest {
+  // How long to wait for something to happen.
+  uint32 wait_ms = 1;
+}
+
+message NextAnswer {
+  oneof event {
+    // Nothing yet.
+    Running running = 1;
+    // The tests stand still where this mutant would first make a difference.
+    uint32 reached = 2;
+    Exited exited = 3;
+  }
+}
+
+message Running {}
+
+message Exited {
+  // The exit code; 128 and its number for a signal.
+  int32 code = 1;
+  // The last of its output, and then of its errors.
+  bytes output = 2;
+}
+
+message ProceedRequest {
+  uint32 mutant = 1;
+}
+
+message ProceedAnswer {}
+
+message StatusRequest {}
+
+message StatusAnswer {
+  // The machine this is, as Virtax told the agent.
+  string machine = 1;
+  // How often Virtax said that the machine was started from a point.
+  uint32 forks = 2;
+  // The one mutant that is on in this machine, if any is.
+  optional uint32 active = 3;
+  // The mutants the tests went past unmutated since Start, or before it.
+  repeated uint32 passed = 4;
+}

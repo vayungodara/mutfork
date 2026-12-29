@@ -21,6 +21,12 @@ toml = { version = "1", default-features = false, features = ["parse", "serde", 
 # Virtax's own SDK. Keep it at the release that ops/cluster.toml installs.
 virtax = "0.1.25"
 
-[lints.clippy]
+[lints]
+workspace = true
+
+[workspace]
+members = ["guest"]
+
+[workspace.lints.clippy]
 all = "warn"
 unwrap_used = "warn"
