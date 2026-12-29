@@ -105,7 +105,27 @@ fn run(vx: &dyn Virtax, engine: Engine) -> Report {
     runner::run(vx, settlement(), &config).expect("the run finishes")
 }
 
+/// What the desks said of their threads and transactions at this moment of the test.
+fn desks<'a>(output: &'a str, when: &str) -> Vec<&'a str> {
+    let said = output.lines().filter_map(|line| line.strip_prefix(when));
+    let mut said: Vec<&str> = said.collect();
+    said.sort_unstable();
+    said
+}
+
 fn assert_as_meant(report: &Report) {
+    for tested in &report.tested {
+        let Some(output) = &tested.output else {
+            continue;
+        };
+        let (before, after) = (desks(output, "before "), desks(output, "after "));
+        assert_eq!((before.len(), after.len()), (3, 3), "{output}");
+        for (before, after) in before.iter().zip(after) {
+            // PostgreSQL refuses what some mutants write, and then says no more in there.
+            assert!(before.contains("since"), "{output}");
+            assert!(*before == after || after.contains("25P02"), "{output}");
+        }
+    }
     assert_eq!(
         shown(report, &Outcome::Survived),
         ["src/lib.rs:75:23 replace `>` with `>=`"]

@@ -5,7 +5,7 @@
 
 use std::sync::{Barrier, Mutex};
 use std::time::{Duration, Instant};
-use std::{env, thread};
+use std::{env, fs, thread};
 
 use pg::Pg;
 use postgres_settlement::{Batch, Settled};
@@ -21,6 +21,19 @@ fn connect() -> Pg {
     let address = env::var("SETTLEMENT_DATABASE");
     let address = address.unwrap_or("127.0.0.1:54321/settlement".to_owned());
     Pg::connect(&address, "desk").expect("PostgreSQL runs: see setup.sh")
+}
+
+/// Says which thread this is and which transaction it is in. `cargo test` shows that
+/// when the test fails: a fork has the lines from before it, and adds its own.
+fn show(when: &str, desk: i64, batch: &mut Batch) {
+    let thread = fs::read_link("/proc/thread-self").unwrap_or_default();
+    let thread = thread.to_string_lossy().replace("/task/", " thread ");
+    match batch.transaction() {
+        Ok((session, began)) => println!(
+            "{when} desk {desk}: process {thread}, session {session}, in a transaction since {began}"
+        ),
+        Err(error) => println!("{when} desk {desk}: process {thread}, {error}"),
+    }
 }
 
 /// Waits until this many of the database's sessions are in this state.
@@ -58,12 +71,14 @@ fn three_desks_settle_at_once_and_every_cent_is_accounted_for() {
                     let mut turn = turn.lock().unwrap();
                     assert_eq!(batch.claim(PAYOUTS / DESKS).unwrap(), PAYOUTS / DESKS);
                     *turn += 1;
+                    show("before", desk, &mut batch);
                     drop(turn);
                     claimed.wait();
                     settle.wait();
                     let settled = batch.settle();
                     // Nobody commits before all are done, or have failed.
                     done.wait();
+                    show("after", desk, &mut batch);
                     let settled = settled.unwrap();
                     batch.commit().unwrap();
                     settled

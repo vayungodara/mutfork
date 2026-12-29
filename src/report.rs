@@ -99,6 +99,8 @@ pub struct Tested {
     pub outcome: Outcome,
     /// The names of the tests that failed.
     pub killed_by: Vec<String>,
+    /// The end of what those tests said.
+    pub output: Option<String>,
     pub how: How,
     /// Which of the parallel workers ran it, from 0.
     pub worker: usize,
@@ -379,6 +381,7 @@ fn tested_json(tested: &Tested) -> Value {
         _ => Value::Null,
     };
     value["killed_by"] = json!(tested.killed_by);
+    value["output"] = json!(tested.output);
     value["how"] = json!(tested.how.label());
     value["worker"] = json!(tested.worker);
     value["timing"] = timing_json(&tested.timing, tested.how == How::Copied);
@@ -595,6 +598,7 @@ pub(crate) mod tests {
                         Outcome::Killed => vec!["tests::adds".to_owned()],
                         _ => vec![],
                     },
+                    output: (outcome == Outcome::Killed).then(|| "tests::adds failed".to_owned()),
                     how: How::Rebuilt,
                     worker: index % 2,
                     timing: Timing {
@@ -720,6 +724,7 @@ pub(crate) mod tests {
         let mutants = json["mutants"].as_array().unwrap();
         assert_eq!(mutants.len(), 5);
         assert_eq!(mutants[0]["killed_by"], json!(["tests::adds"]));
+        assert_eq!(mutants[0]["output"], json!("tests::adds failed"));
         assert_eq!(mutants[3]["timing"]["test_ms"], Value::Null);
         assert_eq!(mutants[4]["error"], "the cluster <went> away");
         assert_eq!(mutants[4]["timing"]["fork_ms"], Value::Null);

@@ -559,15 +559,12 @@ pub(crate) fn tested(
     timing: Timing,
     judged: Result<Judged>,
 ) -> Tested {
-    let (outcome, killed_by) = match judged {
-        Ok(Judged { outcome, output }) => {
-            let killed_by = match outcome {
-                Outcome::Killed => failed_tests(&output),
-                _ => Vec::new(),
-            };
-            (outcome, killed_by)
+    let (outcome, killed_by, output) = match judged {
+        Ok(Judged { outcome, output }) if outcome == Outcome::Killed => {
+            (outcome, failed_tests(&output), Some(tail(&output)))
         }
-        Err(error) => (Outcome::Error(format!("{error:#}")), Vec::new()),
+        Ok(Judged { outcome, .. }) => (outcome, Vec::new(), None),
+        Err(error) => (Outcome::Error(format!("{error:#}")), Vec::new(), None),
     };
     let note = match &outcome {
         Outcome::Error(why) => why.clone(),
@@ -581,6 +578,7 @@ pub(crate) fn tested(
         mutant: mutant.clone(),
         outcome,
         killed_by,
+        output,
         how,
         worker,
         timing,

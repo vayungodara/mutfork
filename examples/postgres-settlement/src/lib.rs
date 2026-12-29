@@ -107,4 +107,10 @@ impl Batch {
     pub fn commit(mut self) -> io::Result<()> {
         self.pg.query("COMMIT", &[]).map(drop)
     }
+
+    /// The process of PostgreSQL that has this transaction, and when it began.
+    pub fn transaction(&mut self) -> io::Result<(i64, String)> {
+        let row = self.pg.query("SELECT pg_backend_pid(), now()::text", &[])?;
+        Ok((row[0].int(0)?, row[0].text(1)?.to_owned()))
+    }
 }

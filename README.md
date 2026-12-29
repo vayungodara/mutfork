@@ -310,7 +310,7 @@ The summary is always printed. `--json PATH` and `--html PATH` write the whole r
 | `capture_latency`, `activation_latency` | The same for `midtest`: how long it took to take a point, for which the tests stand still, and how long until the fork's tests went on as the mutant |
 | `timing` | `wall_ms`; `speedup`, the wall clock of the `--baseline` run divided by it, or `null` without one; `trunk_ms`, how long the one run of the tests took that `midtest` forks from; `sequential_ms`, the mutants' own times added up; and `in_flight`, how many were under way at once on average |
 | `survivors` | Each surviving mutant with the line before and after, and three lines around it |
-| `mutants` | Each mutant with its outcome, the tests that failed, and the time of each step |
+| `mutants` | Each mutant with its outcome, the tests that failed, the last 40 lines of what they said, and the time of each step |
 
 The printed summary and the HTML page cut milliseconds to whole numbers, so the 161.6 ms in the JSON is 161 ms there.
 
