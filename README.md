@@ -6,7 +6,7 @@ Mutation testing changes your code in small ways and checks that your tests noti
 
 With `--engine midtest` it forks later: in the middle of a running test, at the instant the test first reaches the changed code. The fork goes on from there as the mutant, with the same threads, the same connections and the same open database transactions. See [Two engines](#two-engines).
 
-**A plain copy of the database is faster for a small, quick suite.** With 12 mutants of the PostgreSQL settlement example it took 2.8 s, and forking in the middle of a test 18.2 s. Forking wins when the tests take long to reach the changed code: with a sleep of 30 s before them it took 48.0 s, and the copies 92.9 s. It is also for what no such copy holds, such as an open transaction. [How that was measured](#is-a-fork-worth-it).
+**A plain copy of the database is faster for a small, quick suite.** With 12 mutants of the PostgreSQL settlement example it took 2.8 s, and forking in the middle of a test 18.2 s, both after a preparation of about a minute that these times leave out. Forking wins when the tests take long to reach the changed code: with a sleep of 30 s before them it took 48.0 s, and the copies 92.9 s. It is also for what no such copy holds, such as an open transaction. [How that was measured](#is-a-fork-worth-it).
 
 - [Showcase page](https://mutfork.vercel.app/), which plays back all five live runs second by second, with a narrated 44-second demo
 - HTML reports of the `-j 4` runs: [PostgreSQL](https://mutfork.vercel.app/reports/pg-c4.html) and [Redis](https://mutfork.vercel.app/reports/c4.html)
@@ -32,7 +32,7 @@ Virtax 0.1.21 ran on one host with 8 vCPUs and 32 GiB. Each VM had 2 vCPUs and 2
 | Fork latency, max | 155.3 ms | 298.6 ms | 533.3 ms | 162.4 ms | 276.7 ms |
 | Mutant phase, wall clock | 40.7 s | **18.8 s** | 22.8 s | 138.2 s | **60.2 s** |
 | **Measured speedup over `-j 1`** | 1.00× | **2.17×** | **1.79×** | 1.00× | **2.29×** |
-| Build of one mutant, median | 1.9 s | 3.7 s | 7.0 s | 2.0 s | 4.2 s |
+| Build of one mutant, median of those that compiled | 1.9 s | 3.7 s | 7.0 s | 2.0 s | 4.2 s |
 | Installing and filling the database, once | 6.5 s | 6.3 s | 6.8 s | 31.4 s | 29.9 s |
 | Preparing the source VM in all, once | 42.1 s | 41.0 s | 42.0 s | 66.3 s | 63.3 s |
 | Capturing the running VM, once | 1.6 s | 572 ms | 1.7 s | 3.2 s | 891 ms |
@@ -140,7 +140,7 @@ Both engines have to agree. `tests/` compares them on every mutant of every exam
 
 Not for a small suite on one PostgreSQL database: copying the database is faster. It is for tests that take long to reach the mutant, and for state that a copy of the database does not have.
 
-`mutfork bench` ran all 12 mutants of `examples/postgres-settlement` with each engine, five times at each setting, on 29 December 2026. These are medians of the wall clock:
+`mutfork bench` ran all 12 mutants of `examples/postgres-settlement` with each engine, five times at each setting, on 29 December 2026. These are medians of the wall clock for all mutants. The preparation before them, once in every run, is not in it:
 
 | Engine | `-j 1` | `-j 2` | `-j 4` | `-j 8` | `-j 4`, tests that start with 30 s of sleep |
 | - | -: | -: | -: | -: | -: |
@@ -152,6 +152,7 @@ Not for a small suite on one PostgreSQL database: copying the database is faster
 
 - `midtest` took about a third of `legacy`'s time at every setting. It builds once and not once for each mutant.
 - `pg-template` was 3.5 to 10 times as fast as `midtest`. These tests take less than a second, and copying their database took 87 ms at `-j 4`.
+- The preparation at `-j 4` took 77.3 s for `pg-template`, 55.0 s for `midtest` and 55.2 s for `legacy`. `pg-template` builds the project once for each of its four workers, in one larger VM.
 - With the sleep, `midtest` was 1.9 times as fast as `pg-template`. It waits those 30 s once, and the others wait them for every mutant. By these two measurements both would take the same with a start of about 8 s, which was not tried.
 - A fork at `-j 4` ran after 1.4 s with `midtest` (p95 2.2 s, max 2.3 s) and after 149 ms with `legacy` (p95 258 ms, max 344 ms). The first answer from the database in it took 4.4 s and 4.0 s. At `-j 1` that was 1.8 s and 1.2 s, so most of it is probably the VMs waiting for those 6 processors. Capturing the VM took 239 ms (p95 751 ms, max 1.6 s).
 

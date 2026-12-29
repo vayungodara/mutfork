@@ -34,7 +34,7 @@ The PostgreSQL tests are the rough ones. Eight buyers race for the last three it
 
 Redis at `-j 8` was slower than at `-j 4`, 22.8 s, because eight Rust builds don't fit on 8 vCPUs. PostgreSQL wasn't run at `-j 8`. Every setting ran once.
 
-There's also a comparison of the two engines with plain database copies, on the settlement example with 12 mutants. It's five runs of each, four mutants at a time. It ran in nested VMs on a shared desktop, so only compare these times with each other. The slow start isn't a real one, it's a 30 s sleep put in front of the tests:
+There's also a comparison of the two engines with plain database copies, on the settlement example with 12 mutants. It's five runs of each, four mutants at a time. The times are for the mutants only. Getting ready took about a minute before that, 77 s for the copies and 55 s for the other two. It ran in nested VMs on a shared desktop, so only compare these times with each other. The slow start isn't a real one, it's a 30 s sleep put in front of the tests:
 
 | Median of five runs | Tests as they are | With a 30 s sleep in front |
 | - | -: | -: |
