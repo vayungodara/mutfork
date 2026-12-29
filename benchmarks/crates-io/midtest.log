@@ -1,0 +1,57 @@
+run 208949c0a9b0db0b: 11 mutants
+fetching docker.io/library/rust:1.101.0-slim
+booting the source VM
+setup: sh mutfork-setup.sh
+build, with all mutants: cargo test --offline -p crates_io_worker --no-run
+4 of 11 mutants are in one build
+captured the live VM in 3.3 s
+tests pass without a mutation (fork 482 ms, tests 15.2 s, all 16.0 s); timeout 76 s
+  m2  survived  crates/crates_io_worker/src/listener.rs:36:24 replace `*` with `/`  (fork 1.2 s, build 37.4 s, tests 5.9 s, all 44.8 s)
+  m1  killed    crates/crates_io_worker/src/background_job.rs:28:32 replace `false` with `true`  (fork 1.2 s, build 38.7 s, tests 5.4 s, all 45.6 s)
+  m3  killed    crates/crates_io_worker/src/runner.rs:35:40 replace `false` with `true`  (capture 596 ms, fork 729 ms, tests 14.3 s, all 16.1 s)
+  m7  unviable  crates/crates_io_worker/src/runner.rs:200:9 replace `&&` with `||`  (fork 1.3 s, build 14.3 s, all 15.8 s)
+  m5  killed    crates/crates_io_worker/src/runner.rs:81:25 delete `!`  (fork 795 ms, build 30.9 s, tests 11.3 s, all 43.2 s)
+  m4  timeout   crates/crates_io_worker/src/runner.rs:66:42 replace `true` with `false`  (capture 109 ms, fork 871 ms, tests 57.4 s, all 58.7 s)
+  m8  timeout   crates/crates_io_worker/src/storage.rs:23:21 replace `-` with `+`  (fork 704 ms, build 22.1 s, tests 76.0 s, all 99.1 s)
+ m11  timeout   crates/crates_io_worker/src/worker.rs:34:15 delete `!`  (capture 114 ms, fork 748 ms, tests 56.5 s, all 57.7 s)
+  m9  survived  crates/crates_io_worker/src/storage.rs:23:57 replace `*` with `/`  (fork 635 ms, build 33.0 s, tests 7.2 s, all 41.1 s)
+ m10  killed    crates/crates_io_worker/src/storage.rs:70:66 replace `+` with `-`  (fork 999 ms, build 33.7 s, tests 4.6 s, all 39.5 s)
+  m6  survived  crates/crates_io_worker/src/runner.rs:137:24 replace `==` with `!=`  (it never made a difference)
+
+  project                   crates.io
+  engine                    midtest
+  concurrency               2
+  mutants                   11
+    killed                  4
+    timeout                 3
+    survived                3
+    unviable                1
+    error                   0
+  mutation score            70.0% (7 of 10 noticed)
+    mid-test fork           3
+    own build               7
+    no difference           1
+  capture latency           p50 114 ms, p95 548 ms, max 596 ms (3 captures)
+  fork latency              p50 833 ms, p95 1.3 s, max 1.3 s (10 forks)
+  mutant on after           p50 787 ms, p95 912 ms, max 926 ms (3 forks)
+  wall clock                233.4 s
+  mutant time               461.6 s, 1.98 in flight on average
+  prepared once             191.2 s (boot 36.9 s, setup 100.6 s, build 53.7 s), captured in 3.3 s
+  left behind               0
+
+surviving mutants, which no test noticed:
+
+  crates/crates_io_worker/src/listener.rs:36:24 replace `*` with `/`
+    - delay = (delay * 2).min(MAX_RECONNECT_DELAY);
+    + delay = (delay / 2).min(MAX_RECONNECT_DELAY);
+
+  crates/crates_io_worker/src/runner.rs:137:24 replace `==` with `!=`
+    - if failed_jobs == 0 {
+    + if failed_jobs != 0 {
+
+  crates/crates_io_worker/src/storage.rs:23:57 replace `*` with `/`
+    - .lt(now - 1.minute().into_sql::<Interval>() * power(2, background_jobs::retries)),
+    + .lt(now - 1.minute().into_sql::<Interval>() / power(2, background_jobs::retries)),
+
+wrote midtest.json
+wrote midtest.html

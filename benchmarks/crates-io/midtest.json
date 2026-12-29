@@ -1,0 +1,421 @@
+{
+  "activation_latency": {
+    "count": 3,
+    "max_ms": 926.3,
+    "mean_ms": 830.0,
+    "p50_ms": 787.2,
+    "p95_ms": 912.4
+  },
+  "capture_latency": {
+    "count": 3,
+    "max_ms": 596.9,
+    "mean_ms": 273.6,
+    "p50_ms": 114.4,
+    "p95_ms": 548.7
+  },
+  "control": {
+    "active_ms": null,
+    "build_ms": null,
+    "capture_ms": null,
+    "cleanup_ms": 221.6,
+    "copy_ms": null,
+    "fork_ms": 482.2,
+    "started_ms": 0.0,
+    "test_ms": 15228.7,
+    "total_ms": 16028.8
+  },
+  "copy_latency": null,
+  "first_query_latency": null,
+  "fork_latency": {
+    "count": 10,
+    "max_ms": 1296.7,
+    "mean_ms": 922.8,
+    "p50_ms": 833.7,
+    "p95_ms": 1274.1
+  },
+  "mutants": [
+    {
+      "column": 32,
+      "error": null,
+      "file": "crates/crates_io_worker/src/background_job.rs",
+      "how": "own build",
+      "killed_by": [
+        "shutdown_lets_running_jobs_finish"
+      ],
+      "line": 28,
+      "original": "false",
+      "outcome": "killed",
+      "output": "\nrunning 1 test\ntest job_registry::tests::test_job_types ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 12 tests\ntest enqueueing_a_job_emits_a_notification ... ok\ntest failed_jobs_do_not_release_lock_before_updating_retry_time ... ok\ntest jobs_are_deleted_when_successfully_run ... ok\ntest jobs_are_locked_when_fetched ... ok\ntest panicking_in_jobs_updates_retry_counter ... ok\ntest jobs_can_be_deduplicated ... ok\ntest queue_with_zero_workers_is_disabled ... ok\ntest shutdown_lets_running_jobs_finish ... FAILED\ntest shutdown_aborts_jobs_after_grace_period ... ok\ntest shutdown_prevents_claiming_jobs_in_flight ... ok\ntest shutdown_stops_idle_workers_immediately ... ok\ntest workers_wake_up_on_notification ... ok\n\nfailures:\n\n---- shutdown_lets_running_jobs_finish stdout ----\n\nthread 'shutdown_lets_running_jobs_finish' (6222) panicked at crates/crates_io_worker/tests/runner.rs:496:25:\nassertion failed, expected Some(_), got None\n\n\nfailures:\n    shutdown_lets_running_jobs_finish\n\ntest result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.06s\n\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s\n     Running unittests src/lib.rs (target/debug/build/crates_io_worker/6abaea527bc78df8/out/crates_io_worker-6abaea527bc78df8)\n     Running tests/runner.rs (target/debug/build/crates_io_worker/27ba5036f9b2e0e4/out/runner-27ba5036f9b2e0e4)\nerror: test failed, to rerun pass `-p crates_io_worker --test runner`",
+      "replacement": "true",
+      "timing": {
+        "active_ms": null,
+        "build_ms": 38726.4,
+        "capture_ms": null,
+        "cleanup_ms": 279.8,
+        "copy_ms": null,
+        "fork_ms": 1201.2,
+        "started_ms": 0.4,
+        "test_ms": 5400.4,
+        "total_ms": 45607.8
+      },
+      "worker": 0
+    },
+    {
+      "column": 24,
+      "error": null,
+      "file": "crates/crates_io_worker/src/listener.rs",
+      "how": "own build",
+      "killed_by": [],
+      "line": 36,
+      "original": "*",
+      "outcome": "survived",
+      "output": null,
+      "replacement": "/",
+      "timing": {
+        "active_ms": null,
+        "build_ms": 37365.8,
+        "capture_ms": null,
+        "cleanup_ms": 256.2,
+        "copy_ms": null,
+        "fork_ms": 1246.4,
+        "started_ms": 0.4,
+        "test_ms": 5896.4,
+        "total_ms": 44764.7
+      },
+      "worker": 1
+    },
+    {
+      "column": 40,
+      "error": null,
+      "file": "crates/crates_io_worker/src/runner.rs",
+      "how": "mid-test fork",
+      "killed_by": [
+        "workers_wake_up_on_notification"
+      ],
+      "line": 35,
+      "original": "false",
+      "outcome": "killed",
+      "output": "\nrunning 1 test\ntest job_registry::tests::test_job_types ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n\nrunning 12 tests\ntest enqueueing_a_job_emits_a_notification ... ok\ntest jobs_are_deleted_when_successfully_run ... ok\ntest failed_jobs_do_not_release_lock_before_updating_retry_time ... ok\ntest jobs_are_locked_when_fetched ... ok\ntest panicking_in_jobs_updates_retry_counter ... ok\ntest jobs_can_be_deduplicated ... ok\ntest queue_with_zero_workers_is_disabled ... ok\ntest shutdown_lets_running_jobs_finish ... ok\ntest shutdown_aborts_jobs_after_grace_period ... ok\ntest shutdown_prevents_claiming_jobs_in_flight ... ok\ntest shutdown_stops_idle_workers_immediately ... ok\ntest workers_wake_up_on_notification ... FAILED\n\nfailures:\n\n---- workers_wake_up_on_notification stdout ----\nError: worker was not woken by the notification\n\n\nfailures:\n    workers_wake_up_on_notification\n\ntest result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.90s\n\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.10s\n     Running unittests src/lib.rs (target/debug/build/crates_io_worker/6abaea527bc78df8/out/crates_io_worker-6abaea527bc78df8)\n     Running tests/runner.rs (target/debug/build/crates_io_worker/27ba5036f9b2e0e4/out/runner-27ba5036f9b2e0e4)\nerror: test failed, to rerun pass `-p crates_io_worker --test runner`",
+      "replacement": "true",
+      "timing": {
+        "active_ms": 776.6,
+        "build_ms": null,
+        "capture_ms": 596.9,
+        "cleanup_ms": 247.5,
+        "copy_ms": null,
+        "fork_ms": 729.5,
+        "started_ms": 45608.5,
+        "test_ms": 14322.4,
+        "total_ms": 16059.8
+      },
+      "worker": 0
+    },
+    {
+      "column": 42,
+      "error": null,
+      "file": "crates/crates_io_worker/src/runner.rs",
+      "how": "mid-test fork",
+      "killed_by": [],
+      "line": 66,
+      "original": "true",
+      "outcome": "timeout",
+      "output": null,
+      "replacement": "false",
+      "timing": {
+        "active_ms": 926.3,
+        "build_ms": null,
+        "capture_ms": 109.6,
+        "cleanup_ms": 165.0,
+        "copy_ms": null,
+        "fork_ms": 871.9,
+        "started_ms": 77480.2,
+        "test_ms": 57431.8,
+        "total_ms": 58737.4
+      },
+      "worker": 0
+    },
+    {
+      "column": 25,
+      "error": null,
+      "file": "crates/crates_io_worker/src/runner.rs",
+      "how": "own build",
+      "killed_by": [
+        "workers_wake_up_on_notification"
+      ],
+      "line": 81,
+      "original": "!",
+      "outcome": "killed",
+      "output": "\nrunning 1 test\ntest job_registry::tests::test_job_types ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 12 tests\ntest enqueueing_a_job_emits_a_notification ... ok\ntest failed_jobs_do_not_release_lock_before_updating_retry_time ... ok\ntest jobs_are_deleted_when_successfully_run ... ok\ntest jobs_are_locked_when_fetched ... ok\ntest panicking_in_jobs_updates_retry_counter ... ok\ntest jobs_can_be_deduplicated ... ok\ntest queue_with_zero_workers_is_disabled ... ok\ntest shutdown_lets_running_jobs_finish ... ok\ntest shutdown_aborts_jobs_after_grace_period ... ok\ntest shutdown_prevents_claiming_jobs_in_flight ... ok\ntest shutdown_stops_idle_workers_immediately ... ok\ntest workers_wake_up_on_notification ... FAILED\n\nfailures:\n\n---- workers_wake_up_on_notification stdout ----\nError: worker was not woken by the notification\n\n\nfailures:\n    workers_wake_up_on_notification\n\ntest result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.87s\n\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s\n     Running unittests src/lib.rs (target/debug/build/crates_io_worker/6abaea527bc78df8/out/crates_io_worker-6abaea527bc78df8)\n     Running tests/runner.rs (target/debug/build/crates_io_worker/27ba5036f9b2e0e4/out/runner-27ba5036f9b2e0e4)\nerror: test failed, to rerun pass `-p crates_io_worker --test runner`",
+      "replacement": "",
+      "timing": {
+        "active_ms": null,
+        "build_ms": 30893.3,
+        "capture_ms": null,
+        "cleanup_ms": 274.1,
+        "copy_ms": null,
+        "fork_ms": 795.5,
+        "started_ms": 44765.8,
+        "test_ms": 11273.1,
+        "total_ms": 43235.9
+      },
+      "worker": 1
+    },
+    {
+      "column": 24,
+      "error": null,
+      "file": "crates/crates_io_worker/src/runner.rs",
+      "how": "no difference",
+      "killed_by": [],
+      "line": 137,
+      "original": "==",
+      "outcome": "survived",
+      "output": null,
+      "replacement": "!=",
+      "timing": {
+        "active_ms": null,
+        "build_ms": null,
+        "capture_ms": null,
+        "cleanup_ms": 0.0,
+        "copy_ms": null,
+        "fork_ms": null,
+        "started_ms": 233437.8,
+        "test_ms": null,
+        "total_ms": 0.0
+      },
+      "worker": 0
+    },
+    {
+      "column": 9,
+      "error": null,
+      "file": "crates/crates_io_worker/src/runner.rs",
+      "how": "own build",
+      "killed_by": [],
+      "line": 200,
+      "original": "&&",
+      "outcome": "unviable",
+      "output": null,
+      "replacement": "||",
+      "timing": {
+        "active_ms": null,
+        "build_ms": 14293.3,
+        "capture_ms": null,
+        "cleanup_ms": 221.3,
+        "copy_ms": null,
+        "fork_ms": 1296.7,
+        "started_ms": 61668.9,
+        "test_ms": null,
+        "total_ms": 15811.3
+      },
+      "worker": 0
+    },
+    {
+      "column": 21,
+      "error": null,
+      "file": "crates/crates_io_worker/src/storage.rs",
+      "how": "own build",
+      "killed_by": [],
+      "line": 23,
+      "original": "-",
+      "outcome": "timeout",
+      "output": null,
+      "replacement": "+",
+      "timing": {
+        "active_ms": null,
+        "build_ms": 22126.1,
+        "capture_ms": null,
+        "cleanup_ms": 245.1,
+        "copy_ms": null,
+        "fork_ms": 704.1,
+        "started_ms": 88002.3,
+        "test_ms": 76025.6,
+        "total_ms": 99101.0
+      },
+      "worker": 1
+    },
+    {
+      "column": 57,
+      "error": null,
+      "file": "crates/crates_io_worker/src/storage.rs",
+      "how": "own build",
+      "killed_by": [],
+      "line": 23,
+      "original": "*",
+      "outcome": "survived",
+      "output": null,
+      "replacement": "/",
+      "timing": {
+        "active_ms": null,
+        "build_ms": 33026.9,
+        "capture_ms": null,
+        "cleanup_ms": 282.1,
+        "copy_ms": null,
+        "fork_ms": 635.7,
+        "started_ms": 187103.6,
+        "test_ms": 7154.3,
+        "total_ms": 41099.1
+      },
+      "worker": 1
+    },
+    {
+      "column": 66,
+      "error": null,
+      "file": "crates/crates_io_worker/src/storage.rs",
+      "how": "own build",
+      "killed_by": [
+        "panicking_in_jobs_updates_retry_counter"
+      ],
+      "line": 70,
+      "original": "+",
+      "outcome": "killed",
+      "output": "\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 12 tests\ntest enqueueing_a_job_emits_a_notification ... ok\ntest failed_jobs_do_not_release_lock_before_updating_retry_time ... ok\ntest jobs_are_deleted_when_successfully_run ... ok\ntest jobs_are_locked_when_fetched ... ok\ntest panicking_in_jobs_updates_retry_counter ... FAILED\ntest jobs_can_be_deduplicated ... ok\ntest queue_with_zero_workers_is_disabled ... ok\ntest shutdown_aborts_jobs_after_grace_period ... ok\ntest shutdown_lets_running_jobs_finish ... ok\ntest shutdown_prevents_claiming_jobs_in_flight ... ok\ntest shutdown_stops_idle_workers_immediately ... ok\ntest workers_wake_up_on_notification ... ok\n\nfailures:\n\n---- panicking_in_jobs_updates_retry_counter stdout ----\n\nthread 'panicking_in_jobs_updates_retry_counter' (6212) panicked at crates/crates_io_worker/tests/runner.rs:209:13:\nexplicit panic\n\nthread 'panicking_in_jobs_updates_retry_counter' (6212) panicked at crates/crates_io_worker/tests/runner.rs:231:5:\nassertion `left == right` failed\n  left: -1\n right: 1\n\n\nfailures:\n    panicking_in_jobs_updates_retry_counter\n\ntest result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.35s\n\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s\n     Running unittests src/lib.rs (target/debug/build/crates_io_worker/6abaea527bc78df8/out/crates_io_worker-6abaea527bc78df8)\n     Running tests/runner.rs (target/debug/build/crates_io_worker/27ba5036f9b2e0e4/out/runner-27ba5036f9b2e0e4)\nerror: test failed, to rerun pass `-p crates_io_worker --test runner`",
+      "replacement": "-",
+      "timing": {
+        "active_ms": null,
+        "build_ms": 33684.3,
+        "capture_ms": null,
+        "cleanup_ms": 236.9,
+        "copy_ms": null,
+        "fork_ms": 999.3,
+        "started_ms": 193926.0,
+        "test_ms": 4591.0,
+        "total_ms": 39511.5
+      },
+      "worker": 0
+    },
+    {
+      "column": 15,
+      "error": null,
+      "file": "crates/crates_io_worker/src/worker.rs",
+      "how": "mid-test fork",
+      "killed_by": [],
+      "line": 34,
+      "original": "!",
+      "outcome": "timeout",
+      "output": null,
+      "replacement": "",
+      "timing": {
+        "active_ms": 787.2,
+        "build_ms": null,
+        "capture_ms": 114.4,
+        "cleanup_ms": 181.6,
+        "copy_ms": null,
+        "fork_ms": 748.0,
+        "started_ms": 136217.8,
+        "test_ms": 56541.4,
+        "total_ms": 57707.8
+      },
+      "worker": 0
+    }
+  ],
+  "mutfork": "0.1.0",
+  "prepare": {
+    "boot_ms": 36922.9,
+    "build_ms": 53665.7,
+    "capture_ms": 3347.2,
+    "setup_ms": 100565.2
+  },
+  "run": {
+    "build": "cargo test --offline -p crates_io_worker --no-run",
+    "concurrency": 2,
+    "cpus": 2,
+    "engine": "midtest",
+    "id": "208949c0a9b0db0b",
+    "image": "docker.io/library/rust:1.101.0-slim",
+    "memory": "2G",
+    "mutate": [
+      "crates/crates_io_worker"
+    ],
+    "project": "crates.io",
+    "setup": "sh mutfork-setup.sh",
+    "started_unix": 1798538225,
+    "test": "TEST_DATABASE_URL=postgres://postgres@127.0.0.1/postgres cargo test --offline -p crates_io_worker",
+    "timeout_ms": 76143.6
+  },
+  "schema": 2,
+  "summary": {
+    "error": 0,
+    "killed": 4,
+    "leaked": 0,
+    "mutants": 11,
+    "score": 0.7,
+    "survived": 3,
+    "timeout": 3,
+    "unviable": 1
+  },
+  "survivors": [
+    {
+      "column": 24,
+      "diff": {
+        "after": [
+          "    }",
+          "}",
+          ""
+        ],
+        "before": [
+          "            warn!(\"Background job listener failed, reconnecting in {delay:?}: {error}\");",
+          "        }",
+          "        sleep(delay).await;"
+        ],
+        "first_line": 33,
+        "mutated": "        delay = (delay / 2).min(MAX_RECONNECT_DELAY);",
+        "original": "        delay = (delay * 2).min(MAX_RECONNECT_DELAY);"
+      },
+      "file": "crates/crates_io_worker/src/listener.rs",
+      "line": 36,
+      "original": "*",
+      "replacement": "/"
+    },
+    {
+      "column": 24,
+      "diff": {
+        "after": [
+          "            Ok(())",
+          "        } else {",
+          "            Err(anyhow!(\"{failed_jobs} jobs failed\"))"
+        ],
+        "before": [
+          "        let mut conn = self.connection_pool.get().await?;",
+          "",
+          "        let failed_jobs = storage::failed_job_count(&mut conn).await?;"
+        ],
+        "first_line": 134,
+        "mutated": "        if failed_jobs != 0 {",
+        "original": "        if failed_jobs == 0 {"
+      },
+      "file": "crates/crates_io_worker/src/runner.rs",
+      "line": 137,
+      "original": "==",
+      "replacement": "!="
+    },
+    {
+      "column": 57,
+      "diff": {
+        "after": [
+          "    )",
+          "}",
+          ""
+        ],
+        "before": [
+          "",
+          "    Box::new(",
+          "        background_jobs::last_retry"
+        ],
+        "first_line": 20,
+        "mutated": "            .lt(now - 1.minute().into_sql::<Interval>() / power(2, background_jobs::retries)),",
+        "original": "            .lt(now - 1.minute().into_sql::<Interval>() * power(2, background_jobs::retries)),"
+      },
+      "file": "crates/crates_io_worker/src/storage.rs",
+      "line": 23,
+      "original": "*",
+      "replacement": "/"
+    }
+  ],
+  "timing": {
+    "baseline_wall_ms": null,
+    "in_flight": 1.98,
+    "sequential_ms": 461636.3,
+    "speedup": null,
+    "trunk_ms": 151253.0,
+    "wall_ms": 233437.8
+  }
+}

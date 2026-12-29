@@ -1,42 +1,152 @@
 WEBVTT
 
-00:00.300 --> 00:03.700
-Mutation testing breaks your code
-to see if your tests notice.
+00:00:00.550 --> 00:00:02.630
+This line is from crates.io.
 
-00:04.600 --> 00:08.600
-Mutfork fills a real Redis in one VM,
-then captures it live.
+00:00:02.630 --> 00:00:07.310
+It decides how long a failed job
+waits before it's tried again.
 
-00:09.000 --> 00:12.000
-Every mutant gets its own live fork
-of that VM.
+00:00:07.610 --> 00:00:09.590
+Every failure doubles the wait.
 
-00:12.900 --> 00:16.100
-Redis is already running in there,
-and it's already full.
+00:00:10.140 --> 00:00:11.759
+Now change one character.
 
-00:17.200 --> 00:20.100
-When a mutant is done, its VM is removed.
+00:00:11.759 --> 00:00:15.450
+Every failure halves it, and
+all of its tests still pass.
 
-00:21.800 --> 00:23.900
-Three mutants got past the tests.
+00:00:16.950 --> 00:00:19.643
+Finding that is called mutation testing.
 
-00:25.000 --> 00:27.900
-One did because nothing tests
-a transfer of zero.
+00:00:19.643 --> 00:00:23.480
+You break the code on purpose,
+and see if a test notices.
 
-00:28.400 --> 00:30.500
-The forks are the thin blue edges.
+00:00:23.780 --> 00:00:26.864
+The slow part is that every
+change needs its own
 
-00:31.500 --> 00:34.800
-The orange is compiling,
-and eight at once gets slow.
+00:00:26.864 --> 00:00:30.140
+build, and its own run of
+the tests from the start.
 
-00:35.300 --> 00:40.100
-Four at once was fastest here,
-2.17 times as fast as one.
+00:00:31.040 --> 00:00:34.926
+mutfork runs on Virtax, which
+can fork a running VM.
 
-00:40.800 --> 00:43.800
-The check for another fork's data
-never failed.
+00:00:34.926 --> 00:00:40.830
+So it puts all the changes in one build,
+switched off, and runs the tests once.
+
+00:00:41.530 --> 00:00:45.404
+In this test, three threads
+pay sellers at the same time.
+
+00:00:45.404 --> 00:00:48.190
+Each one has a Postgres transaction open.
+
+00:00:48.790 --> 00:00:52.860
+When they get to a line where a change
+matters, everything stands still.
+
+00:00:53.760 --> 00:00:56.659
+Virtax captures the whole machine like that.
+
+00:00:56.659 --> 00:00:59.690
+The original goes on, and
+a fork of it starts.
+
+00:01:00.690 --> 00:01:03.869
+The fork wakes up in the
+middle of the same line.
+
+00:01:03.869 --> 00:01:08.280
+The same three transactions are open,
+and one change is switched on.
+
+00:01:12.880 --> 00:01:15.996
+Eleven forks, and in all
+eleven a test fails.
+
+00:01:15.996 --> 00:01:17.450
+That's what you want.
+
+00:01:17.950 --> 00:01:21.480
+The twelfth change never made a
+difference in the whole run.
+
+00:01:21.480 --> 00:01:23.010
+That's a gap in the tests.
+
+00:01:24.310 --> 00:01:26.517
+This is what the compiler gets.
+
+00:01:26.517 --> 00:01:30.860
+The operator asks a small agent
+in the VM which change it is.
+
+00:01:31.210 --> 00:01:34.452
+The agent keeps it waiting
+until the capture's done.
+
+00:01:34.452 --> 00:01:37.944
+When Virtax starts the fork,
+it tells the agent in there
+
+00:01:37.944 --> 00:01:41.560
+that it's a copy, and that agent
+gives a different answer.
+
+00:01:42.660 --> 00:01:44.891
+The fork also prints its threads,
+
+00:01:44.891 --> 00:01:48.610
+its database sessions, and
+when each transaction began.
+
+00:01:48.910 --> 00:01:53.180
+They're the same as in the original,
+because nothing was started again.
+
+00:01:54.380 --> 00:01:56.781
+Copying the database can't do this.
+
+00:01:56.781 --> 00:01:59.800
+Postgres refuses while somebody's connected.
+
+00:02:00.900 --> 00:02:04.080
+These are real times from
+a server in Frankfurt.
+
+00:02:04.080 --> 00:02:08.320
+When the tests are this quick,
+plain database copies are faster.
+
+00:02:09.320 --> 00:02:13.716
+But say it takes thirty seconds to
+get to the code you care about.
+
+00:02:13.716 --> 00:02:16.114
+The copies wait for that every time.
+
+00:02:16.114 --> 00:02:17.380
+mutfork waits once.
+
+00:02:18.680 --> 00:02:21.637
+Then it got the job queue of crates.io.
+
+00:02:21.637 --> 00:02:24.290
+Eleven changes, and three survived.
+
+00:02:24.690 --> 00:02:27.272
+Its readme promises exponential backoff.
+
+00:02:27.272 --> 00:02:32.500
+The code does that, but no test checks it,
+so nothing would tell you if it broke.
+
+00:02:33.500 --> 00:02:36.830
+The code, every run and all
+the numbers are on GitHub.

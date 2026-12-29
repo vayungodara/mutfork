@@ -25,4 +25,6 @@ The whole repository at this commit was searched for other tests of the two wait
 
 ## How they ran
 
+This was one run with `midtest` at `-j 2`, in Virtax on a desktop and not on the server of the benchmark. Its report, JSON and output are in [`benchmarks/crates-io/`](../../benchmarks/crates-io).
+
 4 of the 11 are in the one build that `midtest` makes. 3 of those were forked in the middle of the tests, and the fourth, `runner.rs:137`, never made a difference to them. The other 7 got a build of their own in a fork: three are operators of Diesel, where each makes an expression of another type, and one is an operator of `Duration`. One is in a constant, one in a `let` chain, and one is a `!` whose result a method is called on.

@@ -1,13 +1,17 @@
-Mutation testing breaks your code to see if your tests notice. Mutfork fills a real Redis in one VM, then captures it live.
+This line is from crates.io. It decides how long a failed job waits before it's tried again. Every failure doubles the wait. Now change one character. Every failure halves it, and all of its tests still pass.
 
-Every mutant gets its own live fork of that VM. Redis is already running in there, and it's already full.
+Finding that is called mutation testing. You break the code on purpose, and see if a test notices. The slow part is that every change needs its own build, and its own run of the tests from the start.
 
-When a mutant is done, its VM is removed.
+mutfork runs on Virtax, which can fork a running VM. So it puts all the changes in one build, switched off, and runs the tests once. In this test, three threads pay sellers at the same time. Each one has a Postgres transaction open. When they get to a line where a change matters, everything stands still. Virtax captures the whole machine like that. The original goes on, and a fork of it starts. The fork wakes up in the middle of the same line. The same three transactions are open, and one change is switched on. Eleven forks, and in all eleven a test fails. That's what you want. The twelfth change never made a difference in the whole run. That's a gap in the tests.
 
-Three mutants got past the tests. One did because nothing tests a transfer of zero.
+This is what the compiler gets. The operator asks a small agent in the VM which change it is. The agent keeps it waiting until the capture's done. When Virtax starts the fork, it tells the agent in there that it's a copy, and that agent gives a different answer.
 
-The forks are the thin blue edges. The orange is compiling, and eight at once gets slow.
+The fork also prints its threads, its database sessions, and when each transaction began. They're the same as in the original, because nothing was started again.
 
-Four at once was fastest here, 2.17 times as fast as one.
+Copying the database can't do this. Postgres refuses while somebody's connected.
 
-The check for another fork's data never failed.
+These are real times from a server in Frankfurt. When the tests are this quick, plain database copies are faster. But say it takes thirty seconds to get to the code you care about. The copies wait for that every time. mutfork waits once.
+
+Then it got the job queue of crates.io. Eleven changes, and three survived. Its readme promises exponential backoff. The code does that, but no test checks it, so nothing would tell you if it broke.
+
+The code, every run and all the numbers are on GitHub.

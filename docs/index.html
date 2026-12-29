@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mutfork: a live fork of a running database for every mutant</title>
-<meta name="description" content="Mutation testing for Rust on Virtax. mutfork fills Redis or PostgreSQL in one VM, captures it while it runs, and tests every mutant in its own live fork.">
-<meta property="og:title" content="mutfork: a live fork of a running database for every mutant">
+<title>mutfork: a live fork of a running test for every mutant</title>
+<meta name="description" content="Mutation testing for Rust on Virtax. mutfork runs the tests once in a VM with their database, and forks the VM in the middle of a test for every mutant.">
+<meta property="og:title" content="mutfork: a live fork of a running test for every mutant">
 <meta property="og:description" content="Mutation testing for Rust on Virtax, with real runs on Redis and PostgreSQL that you can play back.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://mutfork.vercel.app/">
@@ -86,7 +86,7 @@ fieldset input:checked + span { background: #fff; box-shadow: inset 0 -5px var(-
 fieldset input:focus-visible + span { outline: 3px solid var(--navy); outline-offset: 2px; }
 fieldset input:disabled { cursor: not-allowed; }
 fieldset input:disabled + span { background: #aedcf3; color: #4a6688; text-decoration: line-through; }
-.now { display: flex; flex: 1 1 400px; align-items: center; gap: 16px; min-height: 46px; }
+.now { display: flex; flex: 1 1 340px; align-items: center; gap: 16px; min-height: 46px; }
 #clock { flex: none; min-width: 4.1em; font-size: 28px; font-weight: 700; font-stretch: 108%; line-height: 1; letter-spacing: -0.03em; text-align: right; font-variant-numeric: tabular-nums; }
 #stage { font-size: 15px; line-height: 1.35; }
 #play { min-width: 117px; text-align: center; }
@@ -102,11 +102,14 @@ text { fill: var(--navy); font-size: 14px; font-variant-numeric: tabular-nums; }
 .boot, .split { fill: var(--navy); }
 .on-boot { fill: #fff; }
 .ahead text { fill: var(--navy); }
-.fill { fill: #fff; }
+.fill { fill: var(--lime); }
 .fork { fill: var(--fork); background: var(--fork); }
 .build { fill: var(--build); background: var(--build); }
 .test { fill: var(--test); background: var(--test); }
 .gone { fill: var(--gone); background: var(--gone); }
+.stop { fill: #fff; background: #fff; }
+.trunk { fill: var(--navy); }
+.branch { fill: none; stroke: var(--fork); stroke-width: 3; }
 .survived { fill: var(--survived); background: var(--survived); }
 .timeout { fill: var(--timeout); background: var(--timeout); }
 .tick { stroke: var(--navy); stroke-width: 1; }
@@ -123,6 +126,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 26px; border: 0; bo
 .key li, #workers li { display: flex; align-items: center; gap: 8px; }
 .key i, #workers i { flex: none; width: 14px; height: 14px; }
 
+.key [hidden] { display: none; }
 .key .hint { margin-left: auto; font-weight: 600; }
 
 .read { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 0; margin-top: 24px; background: #fff; }
@@ -144,12 +148,34 @@ ins { margin-left: 3px; background: var(--lime); }
 #one p { max-width: none; }
 #one p + p { margin-top: 8px; }
 
-.numbers h2 + p { margin-top: 16px; }
-.bars { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 18px; margin: 44px 0 0; }
+.midtest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 32px 64px; }
+.midtest h2 ~ p { margin-top: 18px; }
+.midtest h3 + pre { margin-top: 12px; background: #e4f4fc; }
+.midtest pre + p { margin: 12px 0 34px; }
+.midtest pre + p:last-child { margin-bottom: 0; }
+.midtest mark { padding: 3px 1px; background: var(--sun); color: inherit; font-weight: 700; }
+.midtest sup { font: 700 11px/1 Archivo, sans-serif; margin-left: 2px; vertical-align: 6px; }
+.real { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 32px 64px; background: var(--survived); color: #fff; }
+.real ::selection { background: #fff; color: var(--survived); }
+.real :focus-visible { outline-color: #fff; }
+.real h2 ~ p, .real p + p { margin-top: 18px; }
+.real pre { margin: 12px 0 0; color: var(--navy); }
+.real pre code { font-size: clamp(15px, 1.5vw, 20px); }
+.real del, .real ins { color: var(--navy); }
+.real table + p { margin: 14px 0 34px; }
+.real h3 + p { margin-top: 10px; }
+.waits { margin-top: 8px; }
+.waits th, .waits td { width: auto; padding: 9px 12px 9px 0; border-color: #e27fb0; white-space: nowrap; }
+.waits thead th { font-size: inherit; }
+.worth { background: #d8effb; }
+.worth .bars { grid-template-columns: 15em minmax(0, 1fr); --most: 104.2; }
+.worth .notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.numbers h2 + p, .worth h2 + p { margin-top: 16px; }
+.bars { --most: 138.2; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 18px; margin: 44px 0 0; }
 .bars h3 { grid-column: 1 / -1; }
 .bars h3:not(:first-child) { margin-top: 26px; }
 .bars div { display: flex; align-items: center; gap: 14px; }
-.bars div i { flex: none; width: calc(var(--s) / 138.2 * (100% - 160px)); height: 34px; background: var(--sky); }
+.bars div i { flex: none; width: calc(var(--s) / var(--most) * (100% - 160px)); height: 34px; background: var(--sky); }
 .bars .best i { background: var(--navy); }
 .bars b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bars small { font-size: inherit; font-weight: 400; }
@@ -157,8 +183,12 @@ ins { margin-left: 3px; background: var(--lime); }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 11px 24px 11px 0; text-align: left; vertical-align: top; font-weight: 400; border-top: 1px solid #b9c6db; }
 thead th { border: 0; font-size: 20px; font-weight: 700; }
-tbody th { width: 32%; }
-td { width: 34%; font-weight: 600; }
+tbody th { width: 28%; }
+td { width: 24%; font-weight: 600; }
+.times th, .times td { width: auto; }
+.times td { white-space: nowrap; }
+.times thead th { white-space: nowrap; }
+.times [colspan] { padding-top: 26px; border: 0; font-weight: 700; }
 .notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 44px; margin-top: 40px; }
 
 .demo { background: var(--deep); color: #fff; }
@@ -195,13 +225,13 @@ footer { padding-block: 0 40px; background: var(--sky); }
 .stripes .test { stroke: var(--test); }
 .stripes .gone { stroke: var(--gone); }
 
-@media (max-width: 1240px) {
+@media (max-width: 1340px) {
   .now { order: 1; flex-basis: 100%; }
   #clock { min-width: 0; text-align: left; }
   #play { margin-left: auto; }
 }
 @media (max-width: 900px) {
-  .pitch, .read, .demo div, .canary, .gaps, .run > div, .notes { grid-template-columns: minmax(0, 1fr); }
+  .pitch, .read, .demo div, .midtest, .real, .canary, .gaps, .run > div, .notes, .worth .notes { grid-template-columns: minmax(0, 1fr); }
   .pitch p { font-size: 17px; }
   fieldset span { padding: 11px 12px; }
   .title { font-size: 18px; }
@@ -213,27 +243,30 @@ footer { padding-block: 0 40px; background: var(--sky); }
   .read > div { min-height: 0; padding: 20px; }
   #workers { grid-template-columns: repeat(2, 1fr); }
   .key .hint { margin-left: 0; }
-  .bars { grid-template-columns: minmax(0, 1fr); }
-  .bars div i { width: calc(var(--s) / 138.2 * (100% - 138px)); height: 26px; }
-  .bars > code { margin-top: 6px; }
+  .bars, .worth .bars { grid-template-columns: minmax(0, 1fr); }
+  .bars div i { width: calc(var(--s) / var(--most) * (100% - 138px)); height: 26px; }
+  .bars > code, .bars > span { margin-top: 6px; }
+  .midtest pre, .real pre { white-space: pre-wrap; }
   th, td { padding-right: 14px; font-size: 15px; }
+  thead th { font-size: 17px; }
 }
 </style>
 </head>
 <body>
 <header>
-<nav aria-label="Page"><b>mutfork</b><a href="#numbers">Numbers</a><a href="#demo">Demo</a><a href="#canary">Canary</a><a href="#run">Run it</a><a href="https://github.com/vayungodara/mutfork">GitHub</a></nav>
+<nav aria-label="Page"><b>mutfork</b><a href="#demo">Demo</a><a href="#midtest">Mid-test forks</a><a href="#real">crates.io</a><a href="#worth">Worth it?</a><a href="#numbers">Numbers</a><a href="#canary">Canary</a><a href="#run">Run it</a><a href="https://github.com/vayungodara/mutfork">GitHub</a></nav>
 <div class="pitch">
-<h1>One running database. A&nbsp;live fork of it for every mutant.</h1>
+<h1>One running test. A&nbsp;live fork of it for every mutant.</h1>
 <div>
-<p>mutfork is mutation testing for Rust, built on <a href="https://docs.virtax.dev">Virtax</a>. It breaks your code in small ways to see if your tests notice. Redis or PostgreSQL is filled once, in one VM, and that VM is captured while it runs. Every broken version, a mutant, gets its own fork.</p>
-<p class="go"><a href="reports/pg-c4.html">Open the PostgreSQL report</a><a href="https://github.com/vayungodara/mutfork">Source on GitHub</a></p>
+<p>mutfork is mutation testing for Rust, built on <a href="https://docs.virtax.dev">Virtax</a>. It breaks your code in small ways to see if your tests notice. The tests run once, in a VM with the database. Where a change would first matter, the whole VM is forked in the middle of the test, and the fork goes on with that change.</p>
+<p class="go"><a href="reports/settlement-j4.html">Open the report of this run</a><a href="https://github.com/vayungodara/mutfork">Source on GitHub</a></p>
 </div>
 </div>
 
 <form class="controls" id="controls">
-<fieldset><legend class="vh">Database</legend>
-<label><input type="radio" name="target" value="postgres-orders" checked><span>PostgreSQL</span></label>
+<fieldset><legend class="vh">Run</legend>
+<label><input type="radio" name="target" value="postgres-settlement" checked><span>Settlement</span></label>
+<label><input type="radio" name="target" value="postgres-orders"><span>PostgreSQL</span></label>
 <label><input type="radio" name="target" value="stateful-ledger"><span>Redis</span></label>
 </fieldset>
 <fieldset><legend class="vh">Forks at a time</legend>
@@ -242,8 +275,8 @@ footer { padding-block: 0 40px; background: var(--sky); }
 <label><input type="radio" name="j" value="8"><span><code>-j 8</code></span></label>
 </fieldset>
 <fieldset><legend class="vh">Playback speed</legend>
-<label><input type="radio" name="speed" value="1"><span>1×</span></label>
-<label><input type="radio" name="speed" value="10" checked><span>10×</span></label>
+<label><input type="radio" name="speed" value="1" checked><span>1×</span></label>
+<label><input type="radio" name="speed" value="10"><span>10×</span></label>
 <label><input type="radio" name="speed" value="30"><span>30×</span></label>
 </fieldset>
 <div class="now"><output id="clock" aria-live="off"></output><p id="stage"></p></div>
@@ -254,61 +287,129 @@ footer { padding-block: 0 40px; background: var(--sky); }
 <div id="chart"></div>
 <label class="vh" for="scrub">Time in the run</label>
 <input type="range" id="scrub" min="0" max="1000" value="1000" step="1">
-<ul class="key"><li><i class="fork"></i>fork the VM</li><li><i class="build"></i>build</li><li><i class="test"></i>run the tests</li><li><i class="gone"></i>remove the fork</li><li><i class="survived"></i>survived</li><li><i class="timeout"></i>timed out</li><li class="hint">Pick any block to see its mutant.</li></ul>
+<ul class="key" id="key"><li><i class="stop"></i>the test stands still</li><li><i class="fork"></i>fork the VM</li><li data-of="own build"><i class="build"></i>its own build</li><li><i class="test"></i>run the tests</li><li><i class="gone"></i>remove the fork</li><li><i class="survived"></i>survived</li><li data-of="timeout"><i class="timeout"></i>timed out</li><li class="hint">Pick any block to see its mutant.</li></ul>
 
 <div class="read">
-<div><h3>Workers</h3><ul id="workers" aria-label="What each worker does at this moment"></ul><a id="report" href="reports/pg-c4.html">Full report of this run</a></div>
+<div><h3>Workers</h3><ul id="workers" aria-label="What each worker does at this moment"></ul><a id="report" href="reports/settlement-j4.html">Full report of this run</a></div>
 <div id="one" aria-live="polite"></div>
 </div>
 </header>
 
-<section class="numbers" id="numbers">
-<h2>Two real databases, measured the same way</h2>
-<p>Virtax 0.1.21 on one host with 8&nbsp;vCPUs and 32&nbsp;GiB, 26 and 27 December 2026. Each VM had 2&nbsp;vCPUs and 2&nbsp;GiB. The bars are the wall clock of all mutants, without the preparation, on one scale.</p>
+<section class="demo" id="demo">
+<div><h2>One test, forked eleven times while it runs</h2>
+<p>Under three minutes, with sound. The times and the race are from real runs in Frankfurt, and the crates.io terminal is from one on a desktop. The animation shows the recorded schedule, slowed down. <a href="voiceover-script.txt">Read the narration</a></p></div>
+<video controls playsinline preload="metadata" poster="demo-poster.jpg" src="mutfork-demo.mp4" aria-label="Narrated demo of mutfork"><track kind="captions" srclang="en" label="English" src="captions.vtt"><a href="mutfork-demo.mp4">Download the demo</a></video>
+</section>
+
+<section class="midtest" id="midtest">
+<div><h2>Forked in the middle of a running test</h2>
+<p>All mutants are compiled into one build, each switched off, and the tests run once. A test that gets to a line where a mutant would change something stands still there. Virtax captures the running VM with its memory, and a fork goes on from that instant with the mutant on.</p>
+<p>It is the same process in the same function, with its threads, its sockets and its open transactions. What ran before that line doesn't run again, and nothing is compiled again.</p>
+<p>mutfork takes a verdict only from a fork that has said which mutant is on in it. The slower way, a fork and a build for each mutant, checks the engine, as both have to come to the same verdicts.</p></div>
+<div>
+<h3>One line, four mutants, four forks</h3>
+<pre tabindex="0"><code>if amount <mark>&gt;</mark><sup>m3</sup> REVIEW <mark>||</mark><sup>m4</sup> amount <mark>+</mark><sup>m5</sup> fee <mark>&gt;</mark><sup>m6</sup> balance {</code></pre>
+<p>It holds a payout back in the settlement example. Three desks pay the sellers of a marketplace at once, each in a transaction of its own, and all three are open when the test gets here.</p>
+<h3>What PostgreSQL says to a copy at that moment</h3>
+<pre tabindex="0"><code>CREATE DATABASE copy TEMPLATE settlement;
+ERROR:  source database "settlement" is being accessed by other users</code></pre>
+<p>A copy made later wouldn't have the open transactions in it. A fork has them, with the rows they have locked and the session that waits for one.</p>
+</div>
+</section>
+
+<section class="real" id="real">
+<div><h2>What crates.io's own tests let through</h2>
+<p><a href="https://github.com/rust-lang/crates.io/tree/18ce7c5c148b2719a4818378d3dc9ae680a829c0/crates/crates_io_worker"><code>crates_io_worker</code></a> runs the background jobs of crates.io. It keeps them in PostgreSQL, and its tests need a real server. mutfork made 11 small changes to it, and all of its tests pass with three of them.</p>
+<p>The code is right as it is. What's missing is a test that would notice if it broke. <a href="https://github.com/vayungodara/mutfork/tree/HEAD/examples/crates-io">All 11, and how to run it</a></p></div>
+<div>
+<h3>A failed job should wait longer each time</h3>
+<pre tabindex="0"><code>now - 1.minute() <del>*</del><ins>/</ins> power(2, retries)</code></pre>
+<table class="waits">
+<thead><tr><th scope="col">Failures</th><th scope="col">1</th><th scope="col">2</th><th scope="col">3</th><th scope="col">4</th><th scope="col">5</th></tr></thead>
+<tbody><tr><th scope="row">As written</th><td>2 min</td><td>4 min</td><td>8 min</td><td>16 min</td><td>32 min</td></tr>
+<tr><th scope="row">With <code>/</code></th><td>30 s</td><td>15 s</td><td>7.5 s</td><td>3.8 s</td><td>1.9 s</td></tr></tbody>
+</table>
+<p>The crate's README promises exponential backoff. With this change a job may run again sooner after every failure, and no test in the whole repository looks at the wait. It counts from when the failed try began.</p>
+<h3>The other two</h3>
+<p><code>delay <del>*</del><ins>/</ins> 2</code> makes the listener reconnect faster and faster to a database that is gone. No test loses the connection.</p>
+<p><code>failed_jobs <del>==</del><ins>!=</ins> 0</code> turns a check for failed jobs around. Only the main application's test helper calls it, which isn't part of this run.</p>
+</div>
+</section>
+
+<section class="worth" id="worth">
+<h2>For a small, quick suite, copy the database instead</h2>
+<p>That's faster, and it needs no forks. A fork in the middle of a test pays when the tests take long to get to the mutants, or for state that a copy doesn't have. The 12 mutants of the settlement example, four at a time:</p>
 <div class="bars">
-<h3>Redis ledger, 15 mutants</h3>
-<code>-j 1</code><div style="--s:40.7"><i></i><b>40.7 s</b><a href="reports/c1.html" aria-label="Report of Redis at -j 1">Report</a></div>
-<code>-j 4</code><div class="best" style="--s:18.8"><i></i><b>18.8 s <small>2.17× as fast</small></b><a href="reports/c4.html" aria-label="Report of Redis at -j 4">Report</a></div>
-<code>-j 8</code><div style="--s:22.8"><i></i><b>22.8 s <small>1.79× as fast</small></b><a href="reports/c8.html" aria-label="Report of Redis at -j 8">Report</a></div>
-<h3>PostgreSQL orders, 26 mutants</h3>
-<code>-j 1</code><div style="--s:138.2"><i></i><b>138.2 s</b><a href="reports/pg-c1.html" aria-label="Report of PostgreSQL at -j 1">Report</a></div>
-<code>-j 4</code><div class="best" style="--s:60.2"><i></i><b>60.2 s <small>2.29× as fast</small></b><a href="reports/pg-c4.html" aria-label="Report of PostgreSQL at -j 4">Report</a></div>
+<h3>Tests as they are, less than a second</h3>
+<span>Copy the database</span><div class="best" style="--s:2.4"><i></i><b>2.4 s</b></div>
+<span>Fork in the middle of a test</span><div style="--s:4.7"><i></i><b>4.7 s</b></div>
+<span>Fork before the build</span><div style="--s:15.2"><i></i><b>15.2 s</b></div>
+<h3>The same with a sleep of 30 s in front, for a slow start</h3>
+<span>Copy the database</span><div style="--s:92.0"><i></i><b>92.0 s</b></div>
+<span>Fork in the middle of a test</span><div class="best" style="--s:34.8"><i></i><b>34.8 s</b></div>
+<span>Fork before the build</span><div style="--s:104.2"><i></i><b>104.2 s</b></div>
+<h3>Redis ledger, which has no PostgreSQL to copy, 15 mutants</h3>
+<span>Fork in the middle of a test</span><div class="best" style="--s:7.2"><i></i><b>7.2 s</b></div>
+<span>Fork before the build</span><div style="--s:19.1"><i></i><b>19.1 s</b></div>
+</div>
+<div class="notes">
+<p><b>Medians of five runs each</b>, and of four for the last bar with the sleep, as Docker Hub refused the image for one. They were made on 29 December 2026 with Virtax 0.1.25, on one server in Frankfurt with 8&nbsp;vCPUs and 32&nbsp;GiB that is a VM itself.</p>
+<p><b>The preparation is left out.</b> It is done once in every run and took 54.8 s for the copies and 50.0 s for the mid-test forks of the settlement example, as the copies need a build for each worker. <a href="https://github.com/vayungodara/mutfork/tree/HEAD/benchmarks/engines">All tables</a></p>
+</div>
+</section>
+
+<section class="numbers" id="numbers">
+<h2>160 runs on one server in Frankfurt</h2>
+<p>Five with each engine at each setting. These are the medians of the wall clock for all mutants, without the preparation.</p>
+<div class="wide" tabindex="0" role="region" aria-label="Wall clock of every engine">
+<table class="times">
+<thead><tr><th scope="col">At a time</th><th scope="col"><code>-j 1</code></th><th scope="col"><code>-j 2</code></th><th scope="col"><code>-j 4</code></th><th scope="col"><code>-j 8</code></th></tr></thead>
+<tbody>
+<tr><th scope="rowgroup" colspan="5">Settlement, 12 mutants</th></tr>
+<tr><th scope="row">Copies of the database</th><td>5.7&nbsp;s</td><td>3.3&nbsp;s</td><td>2.4&nbsp;s</td><td>1.9&nbsp;s</td></tr>
+<tr><th scope="row">Forks in the middle of a test</th><td>10.9&nbsp;s</td><td>6.9&nbsp;s</td><td>4.7&nbsp;s</td><td>4.5&nbsp;s</td></tr>
+<tr><th scope="row">Forks before the build</th><td>28.6&nbsp;s</td><td>18.5&nbsp;s</td><td>15.2&nbsp;s</td><td>15.7&nbsp;s</td></tr>
+</tbody>
+<tbody>
+<tr><th scope="rowgroup" colspan="5">PostgreSQL shop, 26 mutants</th></tr>
+<tr><th scope="row">Copies of the database</th><td>44.5&nbsp;s</td><td>27.2&nbsp;s</td><td>22.1&nbsp;s</td><td>26.5&nbsp;s</td></tr>
+<tr><th scope="row">Forks in the middle of a test</th><td>84.4&nbsp;s</td><td>50.3&nbsp;s</td><td>34.8&nbsp;s</td><td>31.0&nbsp;s</td></tr>
+<tr><th scope="row">Forks before the build</th><td>131.9&nbsp;s</td><td>79.5&nbsp;s</td><td>61.1&nbsp;s</td><td>57.2&nbsp;s</td></tr>
+</tbody>
+<tbody>
+<tr><th scope="rowgroup" colspan="5">Redis ledger, 15 mutants</th></tr>
+<tr><th scope="row">Forks in the middle of a test</th><td>14.3&nbsp;s</td><td>8.1&nbsp;s</td><td>7.2&nbsp;s</td><td>6.6&nbsp;s</td></tr>
+<tr><th scope="row">Forks before the build</th><td>38.5&nbsp;s</td><td>23.4&nbsp;s</td><td>19.1&nbsp;s</td><td>22.6&nbsp;s</td></tr>
+</tbody>
+</table>
 </div>
 
-<div class="wide" tabindex="0" role="region" aria-label="Both databases at -j 4">
+<div class="wide" tabindex="0" role="region" aria-label="Forks in the middle of a test, four at a time">
 <table>
-<thead><tr><th scope="col">At <code>-j 4</code></th><th scope="col">Redis ledger</th><th scope="col">PostgreSQL orders</th></tr></thead>
+<thead><tr><th scope="col">Forked in a test, <code>-j 4</code></th><th scope="col">Settlement</th><th scope="col">Shop</th><th scope="col">Ledger</th></tr></thead>
 <tbody>
-<tr><th scope="row">What is in it</th><td>A payments ledger, filled by 282,252 commands</td><td>A web shop with 460,500 rows</td></tr>
-<tr><th scope="row">Install and fill the database, once</th><td>6.3 s</td><td>29.9 s</td></tr>
-<tr><th scope="row">Everything before the capture, once</th><td>41.0 s</td><td>63.3 s</td></tr>
-<tr><th scope="row">Capture the running VM</th><td>572 ms</td><td>891 ms</td></tr>
-<tr><th scope="row">Fork latency, p50</th><td>161.6 ms</td><td>133.2 ms</td></tr>
-<tr><th scope="row">Fork latency, p95</th><td>256.3 ms</td><td>223.8 ms</td></tr>
-<tr><th scope="row">Mutation score</th><td>78.6%, 11 of 14 noticed</td><td>88.5%, 23 of 26 noticed</td></tr>
-<tr><th scope="row">Mutants the state-bleed canary failed for</th><td>0</td><td>0</td></tr>
-<tr><th scope="row">VMs, points, disks and networks left</th><td>0</td><td>0</td></tr>
+<tr><th scope="row">What is in it</th><td>A marketplace with 303 payouts</td><td>A web shop with 460,500 rows</td><td>A payments ledger of 282,252 commands</td></tr>
+<tr><th scope="row">Capture the running VM, p50</th><td>98 ms</td><td>99 ms</td><td>96 ms</td></tr>
+<tr><th scope="row">Until the fork runs, p50</th><td>399 ms</td><td>463 ms</td><td>380 ms</td></tr>
+<tr><th scope="row">Until the fork runs, p95</th><td>490 ms</td><td>611 ms</td><td>487 ms</td></tr>
+<tr><th scope="row">Until its test goes on, p50</th><td>425 ms</td><td>485 ms</td><td>394 ms</td></tr>
+<tr><th scope="row">Mutation score</th><td>91.7%, 11 of 12 noticed</td><td>88.5%, 23 of 26 noticed</td><td>78.6%, 11 of 14 noticed</td></tr>
+<tr><th scope="row">VMs, points, disks and networks left</th><td>0</td><td>0</td><td>0</td></tr>
 </tbody>
 </table>
 </div>
 <div class="notes">
-<p><b>Each setting ran once.</b> There is no spread between runs, and only 15 or 26 forks stand behind each p95.</p>
-<p><b><code>-j 8</code> was slower than <code>-j 4</code>.</b> Eight VMs ask for 16 vCPUs on a host that has 8. PostgreSQL was not run at <code>-j 8</code>.</p>
-<p><b>A speedup here is wall clock against wall clock</b>: the <code>-j 1</code> run divided by the other, on the same database. The reports show the same number.</p>
-<p><b>Not every fork is below 200&nbsp;ms.</b> The median is, at <code>-j 4</code>. One fork in twenty took longer than the p95 above.</p>
+<p><b>Every run came to the same verdicts</b>, whatever the engine and however many forks at a time.</p>
+<p><b><code>-j 8</code> isn't always faster.</b> Eight VMs with two processors each share the eight of the host.</p>
+<p><b>The run at the top is a median one.</b> For each example and setting, it is the third fastest of the five.</p>
+<p><b>The tables with every p95 and maximum,</b> and the report of each run, are <a href="https://github.com/vayungodara/mutfork/tree/HEAD/benchmarks/engines">in the repository</a>.</p>
 </div>
-</section>
-
-<section class="demo" id="demo">
-<div><h2>The Redis run in 44&nbsp;seconds, with sound</h2>
-<p>The terminal output, numbers and reports are from the real runs. The waits before the first mutant are shortened, and the mutants play at 2.5× speed. <a href="voiceover-script.txt">Read the narration</a></p></div>
-<video controls playsinline preload="metadata" poster="demo-poster.jpg" src="mutfork-demo.mp4" aria-label="Narrated demo of a mutfork run on Redis"><track kind="captions" srclang="en" label="English" src="captions.vtt"><a href="mutfork-demo.mp4">Download the demo</a></video>
 </section>
 
 <section class="canary" id="canary">
 <div><h2>How it would know that a fork had leaked</h2>
 <p>The tests move money, sell the last item in stock and delete 25,858 old orders. They never clean up. One of them, <code>state_bleed_canary</code>, looks at the database before any other changes it.</p>
-<p style="margin-top:14px">It passed in all 91 mutant runs whose tests finished, and in the 5 control forks. Run it twice on one database and the second run fails, which mutfork's own tests check.</p></div>
+<p style="margin-top:14px">In 105 runs on 29 December it failed for none of the 2,268 mutants. Run it twice on one database and the second run fails, which mutfork's own tests check.</p></div>
 <dl>
 <dt>Was anybody here before?</dt><dd>Each run takes a number first. In PostgreSQL it comes from a sequence, which gives no number twice, not even after a rollback. Only an untouched database gives 1.</dd>
 <dt>Is every row as it was filled?</dt><dd>For PostgreSQL, a hash over all rows of each table and the next order number. For Redis, the counts of keys and entries and the sum of all money.</dd>
@@ -343,40 +444,44 @@ mutfork mutants examples/postgres-orders</code></pre></article>
 <pre tabindex="0"><code>export VIRTAX_API=192.0.2.10   # your cluster's API address
 mutfork run examples/postgres-orders -j 4 \
   --api-key-file ~/.config/virtax/api-key \
-  --json reports/pg-c4.json --html reports/pg-c4.html</code></pre></article>
+  --json reports/orders.json --html reports/orders.html</code></pre></article>
 </div>
 <p>You need Rust 1.100 or later, and for the second one a cluster of release 0.1.25. <a href="https://docs.virtax.dev/setup/install/one-server.md">One server</a> is enough. The <a href="https://github.com/vayungodara/mutfork#quickstart">README</a> has the firewall rules for a host that also runs Docker, and how to set up your own project.</p>
 </section>
 
 <footer>
 <svg class="stripes" aria-hidden="true"><svg x="50%" overflow="visible"><path class="fork" d="M-2000 44H-12L12 20H2000"/><path class="build" d="M-2000 60H-4L4 52H2000"/><path class="test" d="M-2000 76H-4L4 84H2000"/><path class="gone" d="M-2000 92H-12L12 116H2000"/></svg></svg>
-<p>MIT licensed. All of mutfork's code was written during the Virtax Holiday Hackathon, starting on 26 December 2026. The log, JSON and report of every run are in <a href="https://github.com/vayungodara/mutfork/tree/HEAD/benchmarks"><code>benchmarks/</code></a>.</p>
+<p>MIT licensed. All of mutfork's code was written during the Virtax Holiday Hackathon, starting on 26 December 2026. The JSON report of every run is in <a href="https://github.com/vayungodara/mutfork/tree/HEAD/benchmarks"><code>benchmarks/</code></a>.</p>
 </footer>
 
-<!-- Made from benchmarks/c1, c4, c8, pg-c1 and pg-c4.json with this jq filter (jq -cn):
+<!-- Made from the reports in benchmarks/engines/runs.tar.xz with this jq filter (jq -cn):
 [inputs | {
-  target: .run.project, j: .run.concurrency, prepare, control: .control.total_ms,
-  wall: .timing.wall_ms, latency: .fork_latency, summary,
+  target: .run.project, engine: .run.engine, j: .run.concurrency, prepare, control: .control.total_ms,
+  wall: .timing.wall_ms, trunk: .timing.trunk_ms, summary,
   mutants: [.mutants[] | {
-    at: "\(.file):\(.line)", column, from: .original, to: .replacement, outcome, worker, by: (.killed_by | sort),
-    ms: [.timing | .started_ms, .fork_ms, .build_ms, .test_ms, .cleanup_ms, .total_ms]}]}]
+    at: "\(.file):\(.line)", column, from: .original, to: .replacement, outcome, worker, how, by: (.killed_by | sort),
+    ms: [.timing | .started_ms, .capture_ms, .fork_ms, .active_ms, .build_ms, .test_ms, .cleanup_ms, .total_ms]}]}]
 -->
-<script type="application/json" id="runs">[{"target":"stateful-ledger","j":1,"prepare":{"boot_ms":33039.2,"build_ms":2531.8,"capture_ms":1594.7,"setup_ms":6513.7},"control":2253.6,"wall":40702.4,"latency":{"count":15,"max_ms":155.3,"mean_ms":126.3,"p50_ms":125.0,"p95_ms":149.3},"summary":{"error":0,"killed":10,"leaked":0,"mutants":15,"score":0.7857142857142857,"survived":3,"timeout":1,"unviable":1},"mutants":[{"at":"src/lib.rs:31","column":13,"from":"*","to":"/","outcome":"killed","worker":0,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","fees_are_a_share_with_a_floor"],"ms":[0.0,135.1,1751.9,229.4,240.0,2356.4]},{"at":"src/lib.rs:31","column":24,"from":"/","to":"*","outcome":"killed","worker":0,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced","a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","fees_are_a_share_with_a_floor"],"ms":[2356.5,146.8,1738.5,306.6,265.0,2456.9]},{"at":"src/lib.rs:35","column":31,"from":"+","to":"-","outcome":"unviable","worker":0,"by":[],"ms":[4813.4,117.1,1007.1,null,244.1,1368.3]},{"at":"src/lib.rs:81","column":19,"from":"<=","to":"<","outcome":"survived","worker":0,"by":[],"ms":[6181.7,103.5,1925.7,239.1,276.7,2545.0]},{"at":"src/lib.rs:81","column":24,"from":"||","to":"&&","outcome":"killed","worker":0,"by":["senseless_transfers_change_nothing"],"ms":[8726.7,140.5,1941.3,222.4,235.9,2540.1]},{"at":"src/lib.rs:81","column":32,"from":"==","to":"!=","outcome":"killed","worker":0,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","senseless_transfers_change_nothing"],"ms":[11266.9,115.2,1786.1,264.9,236.4,2402.5]},{"at":"src/lib.rs:84","column":12,"from":"!","to":"","outcome":"killed","worker":0,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed"],"ms":[13669.5,155.3,1793.7,233.5,244.8,2427.3]},{"at":"src/lib.rs:87","column":28,"from":"+","to":"-","outcome":"killed","worker":0,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee"],"ms":[16096.8,136.6,1796.8,244.8,211.1,2389.4]},{"at":"src/lib.rs:88","column":45,"from":"+","to":"-","outcome":"killed","worker":0,"by":["an_overdraft_is_used_and_not_passed"],"ms":[18486.2,107.2,2023.0,233.8,235.9,2599.8]},{"at":"src/lib.rs:89","column":22,"from":"<","to":"<=","outcome":"survived","worker":0,"by":[],"ms":[21086.1,138.5,1783.3,229.0,227.2,2378.0]},{"at":"src/lib.rs:102","column":17,"from":"<=","to":"<","outcome":"killed","worker":0,"by":["the_sixth_transfer_in_a_minute_is_too_many"],"ms":[23464.2,115.5,1864.6,284.4,215.7,2480.2]},{"at":"src/lib.rs:108","column":60,"from":">","to":">=","outcome":"timeout","worker":0,"by":[],"ms":[25944.4,120.6,2042.3,5010.8,279.8,7453.5]},{"at":"src/lib.rs:115","column":35,"from":"/","to":"*","outcome":"survived","worker":0,"by":[],"ms":[33398.0,125.0,1857.7,219.9,232.5,2435.1]},{"at":"src/lib.rs:117","column":39,"from":"-","to":"+","outcome":"killed","worker":0,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[35833.1,130.3,1843.0,237.8,223.0,2434.1]},{"at":"src/lib.rs:119","column":21,"from":"+=","to":"-=","outcome":"killed","worker":0,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[38267.3,107.5,1883.5,217.9,226.1,2435.0]}]},{"target":"stateful-ledger","j":4,"prepare":{"boot_ms":32431.0,"build_ms":2319.5,"capture_ms":572.3,"setup_ms":6250.7},"control":2425.0,"wall":18780.5,"latency":{"count":15,"max_ms":298.6,"mean_ms":161.4,"p50_ms":161.6,"p95_ms":256.3},"summary":{"error":0,"killed":10,"leaked":0,"mutants":15,"score":0.7857142857142857,"survived":3,"timeout":1,"unviable":1},"mutants":[{"at":"src/lib.rs:31","column":13,"from":"*","to":"/","outcome":"killed","worker":0,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","fees_are_a_share_with_a_floor"],"ms":[0.1,161.6,3589.5,371.0,244.4,4366.5]},{"at":"src/lib.rs:31","column":24,"from":"/","to":"*","outcome":"killed","worker":1,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced","a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","fees_are_a_share_with_a_floor"],"ms":[0.2,238.1,3690.5,326.9,371.5,4627.0]},{"at":"src/lib.rs:35","column":31,"from":"+","to":"-","outcome":"unviable","worker":3,"by":[],"ms":[0.5,167.1,2139.8,null,265.4,2572.3]},{"at":"src/lib.rs:81","column":19,"from":"<=","to":"<","outcome":"survived","worker":2,"by":[],"ms":[0.8,298.6,3633.2,337.4,258.3,4527.5]},{"at":"src/lib.rs:81","column":24,"from":"||","to":"&&","outcome":"killed","worker":3,"by":["senseless_transfers_change_nothing"],"ms":[2572.8,129.1,3502.0,364.6,267.9,4263.6]},{"at":"src/lib.rs:81","column":32,"from":"==","to":"!=","outcome":"killed","worker":0,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","senseless_transfers_change_nothing"],"ms":[4366.6,121.5,4040.0,438.2,279.5,4879.2]},{"at":"src/lib.rs:84","column":12,"from":"!","to":"","outcome":"killed","worker":2,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed"],"ms":[4528.3,187.5,4186.5,353.8,260.0,4987.8]},{"at":"src/lib.rs:87","column":28,"from":"+","to":"-","outcome":"killed","worker":1,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee"],"ms":[4627.3,197.5,4052.1,341.1,252.7,4843.4]},{"at":"src/lib.rs:88","column":45,"from":"+","to":"-","outcome":"killed","worker":3,"by":["an_overdraft_is_used_and_not_passed"],"ms":[6836.5,104.6,3675.5,383.3,256.2,4419.6]},{"at":"src/lib.rs:89","column":22,"from":"<","to":"<=","outcome":"survived","worker":0,"by":[],"ms":[9246.1,103.8,3729.3,388.5,273.6,4495.1]},{"at":"src/lib.rs:102","column":17,"from":"<=","to":"<","outcome":"killed","worker":1,"by":["the_sixth_transfer_in_a_minute_is_too_many"],"ms":[9470.7,173.0,3764.6,412.1,247.4,4597.1]},{"at":"src/lib.rs:108","column":60,"from":">","to":">=","outcome":"timeout","worker":2,"by":[],"ms":[9516.2,166.5,3800.6,5018.5,278.7,9264.2]},{"at":"src/lib.rs:115","column":35,"from":"/","to":"*","outcome":"survived","worker":3,"by":[],"ms":[11256.1,137.9,3474.3,304.9,226.4,4143.5]},{"at":"src/lib.rs:117","column":39,"from":"-","to":"+","outcome":"killed","worker":0,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[13741.2,112.8,2889.3,298.7,228.3,3529.2]},{"at":"src/lib.rs:119","column":21,"from":"+=","to":"-=","outcome":"killed","worker":1,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[14067.8,122.0,2854.4,260.8,218.8,3456.1]}]},{"target":"stateful-ledger","j":8,"prepare":{"boot_ms":32649.0,"build_ms":2534.3,"capture_ms":1711.0,"setup_ms":6819.9},"control":2248.0,"wall":22758.7,"latency":{"count":15,"max_ms":533.3,"mean_ms":322.5,"p50_ms":339.7,"p95_ms":467.6},"summary":{"error":0,"killed":10,"leaked":0,"mutants":15,"score":0.7857142857142857,"survived":3,"timeout":1,"unviable":1},"mutants":[{"at":"src/lib.rs:31","column":13,"from":"*","to":"/","outcome":"killed","worker":0,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","fees_are_a_share_with_a_floor"],"ms":[0.1,283.9,8152.8,1725.1,241.2,10402.9]},{"at":"src/lib.rs:31","column":24,"from":"/","to":"*","outcome":"killed","worker":2,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced","a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","fees_are_a_share_with_a_floor"],"ms":[0.1,189.7,8087.7,2228.6,339.8,10845.8]},{"at":"src/lib.rs:35","column":31,"from":"+","to":"-","outcome":"unviable","worker":1,"by":[],"ms":[0.2,350.2,4050.4,null,327.6,4728.2]},{"at":"src/lib.rs:81","column":19,"from":"<=","to":"<","outcome":"survived","worker":3,"by":[],"ms":[0.2,428.9,7873.8,2309.5,400.1,11012.4]},{"at":"src/lib.rs:81","column":24,"from":"||","to":"&&","outcome":"killed","worker":4,"by":["senseless_transfers_change_nothing"],"ms":[0.2,151.9,8238.2,2225.5,523.8,11139.4]},{"at":"src/lib.rs:81","column":32,"from":"==","to":"!=","outcome":"killed","worker":5,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","senseless_transfers_change_nothing"],"ms":[1.2,339.7,7951.9,2289.0,345.6,10926.2]},{"at":"src/lib.rs:84","column":12,"from":"!","to":"","outcome":"killed","worker":7,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed"],"ms":[2.9,439.4,8200.7,1949.1,384.7,10973.9]},{"at":"src/lib.rs:87","column":28,"from":"+","to":"-","outcome":"killed","worker":6,"by":["a_transfer_moves_money_and_the_payer_pays_the_fee"],"ms":[3.5,533.3,7742.7,2104.6,291.3,10671.9]},{"at":"src/lib.rs:88","column":45,"from":"+","to":"-","outcome":"killed","worker":1,"by":["an_overdraft_is_used_and_not_passed"],"ms":[4728.4,351.1,5539.9,492.3,326.1,6709.4]},{"at":"src/lib.rs:89","column":22,"from":"<","to":"<=","outcome":"survived","worker":0,"by":[],"ms":[10403.1,224.0,4993.9,1816.4,275.2,7309.6]},{"at":"src/lib.rs:102","column":17,"from":"<=","to":"<","outcome":"killed","worker":6,"by":["the_sixth_transfer_in_a_minute_is_too_many"],"ms":[10675.4,210.5,5206.9,1333.9,231.0,6982.4]},{"at":"src/lib.rs:108","column":60,"from":">","to":">=","outcome":"timeout","worker":2,"by":[],"ms":[10846.0,376.4,6280.4,5009.8,245.9,11912.5]},{"at":"src/lib.rs:115","column":35,"from":"/","to":"*","outcome":"survived","worker":5,"by":[],"ms":[10927.5,436.8,5854.0,410.9,305.3,7006.9]},{"at":"src/lib.rs:117","column":39,"from":"-","to":"+","outcome":"killed","worker":7,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[10976.9,237.9,5626.6,755.8,271.0,6891.3]},{"at":"src/lib.rs:119","column":21,"from":"+=","to":"-=","outcome":"killed","worker":3,"by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[11012.7,284.2,6122.3,229.4,327.4,6963.2]}]},{"target":"postgres-orders","j":1,"prepare":{"boot_ms":31700.4,"build_ms":3194.6,"capture_ms":3200.6,"setup_ms":31383.2},"control":5025.0,"wall":138222.5,"latency":{"count":26,"max_ms":162.4,"mean_ms":138.8,"p50_ms":138.4,"p95_ms":157.8},"summary":{"error":0,"killed":23,"leaked":0,"mutants":26,"score":0.8846153846153846,"survived":3,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:49","column":14,"from":">=","to":">","outcome":"survived","worker":0,"by":[],"ms":[0.1,132.4,1985.0,3128.8,283.8,5530.0]},{"at":"src/lib.rs:54","column":22,"from":"*","to":"/","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[5530.1,149.9,1907.5,3206.3,269.2,5532.9]},{"at":"src/lib.rs:55","column":17,"from":">=","to":">","outcome":"survived","worker":0,"by":[],"ms":[11063.1,141.7,1998.4,2717.4,261.6,5119.2]},{"at":"src/lib.rs:56","column":14,"from":"-","to":"+","outcome":"killed","worker":0,"by":["big_orders_ship_free_and_many_of_one_cost_less"],"ms":[16182.4,134.4,1945.2,3003.9,306.0,5389.6]},{"at":"src/lib.rs:56","column":21,"from":"/","to":"*","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[21572.0,144.2,1890.9,3125.4,303.5,5464.0]},{"at":"src/lib.rs:96","column":29,"from":"||","to":"&&","outcome":"killed","worker":0,"by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[27036.0,144.6,2147.5,2844.2,253.2,5389.5]},{"at":"src/lib.rs:96","column":75,"from":"<=","to":"<","outcome":"killed","worker":0,"by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[32425.6,136.2,2088.1,3001.3,270.2,5495.9]},{"at":"src/lib.rs:127","column":26,"from":"<","to":"<=","outcome":"killed","worker":0,"by":["eight_buyers_race_for_the_last_three"],"ms":[37921.6,133.2,1988.1,3122.0,258.3,5501.7]},{"at":"src/lib.rs:132","column":41,"from":"-","to":"+","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[43423.3,149.7,2217.9,3030.5,275.6,5673.8]},{"at":"src/lib.rs:140","column":23,"from":"+=","to":"-=","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[49097.1,148.5,2011.6,2979.0,244.7,5383.8]},{"at":"src/lib.rs:142","column":31,"from":"+","to":"-","outcome":"killed","worker":0,"by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[54480.9,147.6,2119.6,2551.6,284.2,5103.1]},{"at":"src/lib.rs:155","column":31,"from":"!=","to":"==","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[59584.0,160.0,1956.1,3081.4,277.8,5475.2]},{"at":"src/lib.rs:155","column":44,"from":"||","to":"&&","outcome":"killed","worker":0,"by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[65059.3,162.4,2049.7,2971.0,287.9,5471.1]},{"at":"src/lib.rs:155","column":61,"from":"!=","to":"==","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[70530.4,124.9,2007.8,2670.3,287.5,5090.4]},{"at":"src/lib.rs:179","column":29,"from":"-","to":"+","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[75620.9,123.0,2237.9,2720.9,290.8,5372.7]},{"at":"src/lib.rs:180","column":21,"from":"<","to":"<=","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[80993.6,133.0,2139.6,2645.3,251.8,5169.6]},{"at":"src/lib.rs:180","column":25,"from":"||","to":"&&","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[86163.3,125.4,1912.9,2984.1,292.0,5314.4]},{"at":"src/lib.rs:180","column":35,"from":"<=","to":"<","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[91477.7,123.5,1955.8,2741.4,300.6,5121.3]},{"at":"src/lib.rs:180","column":40,"from":"||","to":"&&","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[96599.1,141.6,1837.8,3127.1,250.0,5356.4]},{"at":"src/lib.rs:180","column":50,"from":">","to":">=","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[101955.6,118.0,2182.9,2787.4,331.1,5419.4]},{"at":"src/lib.rs:180","column":57,"from":"||","to":"&&","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[107375.1,151.0,1999.2,2678.2,299.6,5128.0]},{"at":"src/lib.rs:180","column":65,"from":">","to":">=","outcome":"survived","worker":0,"by":[],"ms":[112503.2,134.3,2250.4,3033.8,282.7,5701.2]},{"at":"src/lib.rs:184","column":48,"from":"+","to":"-","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[118204.4,144.0,2028.0,3169.6,269.8,5611.4]},{"at":"src/lib.rs:185","column":23,"from":"==","to":"!=","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[123815.9,130.8,2067.4,2856.0,267.8,5322.0]},{"at":"src/lib.rs:226","column":22,"from":"+=","to":"-=","outcome":"killed","worker":0,"by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[129137.9,140.6,1952.4,3164.4,238.8,5496.2]},{"at":"src/lib.rs:227","column":22,"from":"<","to":"<=","outcome":"killed","worker":0,"by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[134634.1,134.5,1794.2,1430.3,229.3,3588.3]}]},{"target":"postgres-orders","j":4,"prepare":{"boot_ms":30479.1,"build_ms":2895.3,"capture_ms":891.2,"setup_ms":29928.0},"control":5431.5,"wall":60243.5,"latency":{"count":26,"max_ms":276.7,"mean_ms":147.7,"p50_ms":133.2,"p95_ms":223.8},"summary":{"error":0,"killed":23,"leaked":0,"mutants":26,"score":0.8846153846153846,"survived":3,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:49","column":14,"from":">=","to":">","outcome":"survived","worker":1,"by":[],"ms":[0.1,276.7,4631.0,4624.6,312.8,9845.0]},{"at":"src/lib.rs:54","column":22,"from":"*","to":"/","outcome":"killed","worker":2,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[0.1,118.1,4265.7,4500.8,293.2,9177.8]},{"at":"src/lib.rs:55","column":17,"from":">=","to":">","outcome":"survived","worker":0,"by":[],"ms":[0.2,195.5,4582.8,4546.6,274.0,9598.8]},{"at":"src/lib.rs:56","column":14,"from":"-","to":"+","outcome":"killed","worker":3,"by":["big_orders_ship_free_and_many_of_one_cost_less"],"ms":[0.2,233.2,5064.1,4464.3,324.0,10085.7]},{"at":"src/lib.rs:56","column":21,"from":"/","to":"*","outcome":"killed","worker":2,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[9178.1,112.0,3428.7,4968.6,258.0,8767.3]},{"at":"src/lib.rs:96","column":29,"from":"||","to":"&&","outcome":"killed","worker":0,"by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[9599.1,133.4,4094.6,4618.6,300.5,9147.1]},{"at":"src/lib.rs:96","column":75,"from":"<=","to":"<","outcome":"killed","worker":1,"by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[9845.2,129.2,4544.2,4487.5,319.2,9480.0]},{"at":"src/lib.rs:127","column":26,"from":"<","to":"<=","outcome":"killed","worker":3,"by":["eight_buyers_race_for_the_last_three"],"ms":[10086.0,140.9,4490.6,4343.9,340.6,9316.0]},{"at":"src/lib.rs:132","column":41,"from":"-","to":"+","outcome":"killed","worker":2,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[17945.5,130.1,3373.9,5241.7,295.7,9041.4]},{"at":"src/lib.rs:140","column":23,"from":"+=","to":"-=","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[18746.2,125.7,3932.8,4622.3,268.6,8949.4]},{"at":"src/lib.rs:142","column":31,"from":"+","to":"-","outcome":"killed","worker":1,"by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[19325.2,156.5,4431.6,4028.9,320.9,8937.8]},{"at":"src/lib.rs:155","column":31,"from":"!=","to":"==","outcome":"killed","worker":3,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[19402.0,157.8,4429.1,4290.7,333.5,9211.1]},{"at":"src/lib.rs:155","column":44,"from":"||","to":"&&","outcome":"killed","worker":2,"by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[26986.9,123.1,3247.3,5253.5,288.6,8912.4]},{"at":"src/lib.rs:155","column":61,"from":"!=","to":"==","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[27695.7,109.9,4024.0,4438.9,304.7,8877.4]},{"at":"src/lib.rs:179","column":29,"from":"-","to":"+","outcome":"killed","worker":1,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[28263.1,132.9,4376.0,4376.6,346.4,9232.0]},{"at":"src/lib.rs:180","column":21,"from":"<","to":"<=","outcome":"killed","worker":3,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[28613.2,136.0,4293.8,4192.6,371.0,8993.5]},{"at":"src/lib.rs:180","column":25,"from":"||","to":"&&","outcome":"killed","worker":2,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[35899.3,119.7,3502.7,5367.7,269.5,9259.7]},{"at":"src/lib.rs:180","column":35,"from":"<=","to":"<","outcome":"killed","worker":0,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[36573.1,133.6,3907.6,4591.1,320.1,8952.5]},{"at":"src/lib.rs:180","column":40,"from":"||","to":"&&","outcome":"killed","worker":1,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[37495.1,191.1,4443.0,4227.2,309.0,9170.2]},{"at":"src/lib.rs:180","column":50,"from":">","to":">=","outcome":"killed","worker":3,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[37606.8,154.6,4131.9,4555.0,290.4,9131.9]},{"at":"src/lib.rs:180","column":57,"from":"||","to":"&&","outcome":"killed","worker":2,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[45159.1,126.1,3677.8,4677.9,296.8,8778.6]},{"at":"src/lib.rs:180","column":65,"from":">","to":">=","outcome":"survived","worker":0,"by":[],"ms":[45525.7,131.4,3838.8,4501.6,296.8,8768.5]},{"at":"src/lib.rs:184","column":48,"from":"+","to":"-","outcome":"killed","worker":1,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[46665.5,175.8,4582.5,3981.8,294.2,9034.3]},{"at":"src/lib.rs:185","column":23,"from":"==","to":"!=","outcome":"killed","worker":3,"by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[46738.9,151.6,4456.8,3983.8,300.5,8892.7]},{"at":"src/lib.rs:226","column":22,"from":"+=","to":"-=","outcome":"killed","worker":2,"by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[53937.8,125.3,2768.6,3077.0,334.6,6305.5]},{"at":"src/lib.rs:227","column":22,"from":"<","to":"<=","outcome":"killed","worker":0,"by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[54294.3,120.8,2817.1,1747.0,304.7,4989.6]}]}]</script>
+<script type="application/json" id="runs">[{"target":"postgres-settlement","engine":"midtest","j":1,"prepare":{"boot_ms":27054.6,"build_ms":2663.6,"capture_ms":827.1,"setup_ms":20397.8},"control":944.4,"wall":10864.5,"trunk":10349.9,"summary":{"error":0,"killed":11,"leaked":0,"mutants":12,"score":0.9166666666666666,"survived":1,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:27","column":13,"from":"*","to":"/","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[526.1,63.8,259.6,273.6,null,362.9,214,939.9]},{"at":"src/lib.rs:27","column":24,"from":"/","to":"*","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[1466.1,52.8,266.6,283.5,null,322.5,218,907.1]},{"at":"src/lib.rs:75","column":23,"from":">","to":">=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[10864.5,null,null,null,null,null,0,0]},{"at":"src/lib.rs:75","column":32,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[2373.2,70.3,272.4,286.7,null,354.2,196,933.9]},{"at":"src/lib.rs:75","column":42,"from":"+","to":"-","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[3307.4,68.7,256,279.7,null,339.1,234.2,948.3]},{"at":"src/lib.rs:75","column":48,"from":">","to":">=","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[9916.1,76.7,326,334.5,null,299.6,207.4,946.3]},{"at":"src/lib.rs:78","column":30,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[8944.7,86.9,285.3,298.7,null,260.4,303.8,971.3]},{"at":"src/lib.rs:83","column":38,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[4255.7,48.1,240.7,254.2,null,380.7,222.3,933.3]},{"at":"src/lib.rs:83","column":47,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[5189.2,60.6,270.9,283.3,null,385.7,186,941.5]},{"at":"src/lib.rs:89","column":26,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[6130.8,67.4,301.9,314.3,null,324,228.8,957.7]},{"at":"src/lib.rs:90","column":32,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[7088.6,123.1,240.2,260,null,357.3,189.3,952.9]},{"at":"src/lib.rs:91","column":31,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[8041.7,58.4,235.4,256.8,null,338.1,222.7,902.7]}]},{"target":"postgres-settlement","engine":"midtest","j":4,"prepare":{"boot_ms":26742.3,"build_ms":2744.9,"capture_ms":896.2,"setup_ms":19483.7},"control":1001.6,"wall":4656.2,"trunk":4170.7,"summary":{"error":0,"killed":11,"leaked":0,"mutants":12,"score":0.9166666666666666,"survived":1,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:27","column":13,"from":"*","to":"/","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[517.2,62.6,285.1,304.3,null,510.2,281.9,1183.4]},{"at":"src/lib.rs:27","column":24,"from":"/","to":"*","outcome":"killed","worker":1,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[609.2,62.8,439.2,462.1,null,442.4,263.7,1257.1]},{"at":"src/lib.rs:75","column":23,"from":">","to":">=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[4656.2,null,null,null,null,null,0,0]},{"at":"src/lib.rs:75","column":32,"from":"||","to":"&&","outcome":"killed","worker":2,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[703.7,120.7,452.7,467.8,null,467.2,277.5,1366.3]},{"at":"src/lib.rs:75","column":42,"from":"+","to":"-","outcome":"killed","worker":3,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[867.5,119.9,468.5,483.1,null,421.4,307.7,1376.5]},{"at":"src/lib.rs:75","column":48,"from":">","to":">=","outcome":"killed","worker":2,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[3476.6,181.4,356,373.3,null,354.9,224.6,1179.5]},{"at":"src/lib.rs:78","column":30,"from":"+=","to":"-=","outcome":"killed","worker":1,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[3182.8,121.9,400,410.4,null,442.3,216.5,1217.2]},{"at":"src/lib.rs:83","column":38,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[1700.7,85.3,309.5,326.2,null,490.9,247.1,1183.3]},{"at":"src/lib.rs:83","column":47,"from":"-","to":"+","outcome":"killed","worker":1,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[1866.7,85.3,389.7,407.6,null,538.9,242.5,1316]},{"at":"src/lib.rs:89","column":26,"from":"+=","to":"-=","outcome":"killed","worker":2,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[2071.3,73.4,453,478.4,null,498.9,324.1,1404]},{"at":"src/lib.rs:90","column":32,"from":"+=","to":"-=","outcome":"killed","worker":3,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[2244.1,105.3,387.1,398.9,null,493.9,296.4,1354]},{"at":"src/lib.rs:91","column":31,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[2884.2,102.7,378.6,389.7,null,443.9,232.8,1208.2]}]},{"target":"postgres-settlement","engine":"midtest","j":8,"prepare":{"boot_ms":60791,"build_ms":2644.5,"capture_ms":1318.2,"setup_ms":20633.2},"control":1043,"wall":4514.9,"trunk":3940.5,"summary":{"error":0,"killed":11,"leaked":0,"mutants":12,"score":0.9166666666666666,"survived":1,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:27","column":13,"from":"*","to":"/","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[536,81.3,322,342,null,650.8,433.9,1548.7]},{"at":"src/lib.rs:27","column":24,"from":"/","to":"*","outcome":"killed","worker":1,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[664.7,75.4,398.4,416.3,null,628.1,377.8,1525.1]},{"at":"src/lib.rs:75","column":23,"from":">","to":">=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[4514.7,null,null,null,null,null,0,0]},{"at":"src/lib.rs:75","column":32,"from":"||","to":"&&","outcome":"killed","worker":2,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[773.7,105.9,495.1,516,null,799,363.7,1823.3]},{"at":"src/lib.rs:75","column":42,"from":"+","to":"-","outcome":"killed","worker":3,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[923.9,153.8,698.9,746.3,null,707.8,389,2050.5]},{"at":"src/lib.rs:75","column":48,"from":">","to":">=","outcome":"killed","worker":2,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[3038.1,166.1,585.1,610.9,null,372.3,242.7,1476.3]},{"at":"src/lib.rs:78","column":30,"from":"+=","to":"-=","outcome":"killed","worker":1,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[2705.5,148,625.2,686.9,null,507.6,230.5,1631.1]},{"at":"src/lib.rs:83","column":38,"from":"-","to":"+","outcome":"killed","worker":4,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[1150.8,114.7,717.3,739.9,null,845.3,363.2,2122]},{"at":"src/lib.rs:83","column":47,"from":"-","to":"+","outcome":"killed","worker":5,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[1338.2,191.2,637.8,676.8,null,865.7,299,2111.7]},{"at":"src/lib.rs:89","column":26,"from":"+=","to":"-=","outcome":"killed","worker":6,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[1674.1,115.6,645.8,662.5,null,842.3,306.8,2012.2]},{"at":"src/lib.rs:90","column":32,"from":"+=","to":"-=","outcome":"killed","worker":7,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[1915.6,165.8,633.1,655.2,null,621.8,319.8,1882.9]},{"at":"src/lib.rs:91","column":31,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["three_desks_settle_at_once_and_every_cent_is_accounted_for"],"ms":[2220.3,133.4,761.3,788.5,null,743.5,238.8,2015]}]},{"target":"postgres-orders","engine":"midtest","j":1,"prepare":{"boot_ms":26563.8,"build_ms":3039.3,"capture_ms":948.4,"setup_ms":29553.2},"control":3917.2,"wall":84428.3,"trunk":84428.2,"summary":{"error":0,"killed":23,"leaked":0,"mutants":26,"score":0.8846153846153846,"survived":3,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:49","column":14,"from":">=","to":">","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[84428.2,null,null,null,null,null,0,0]},{"at":"src/lib.rs:54","column":22,"from":"*","to":"/","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[18536,77.4,266.1,280.3,null,2954.7,259.2,3594]},{"at":"src/lib.rs:55","column":17,"from":">=","to":">","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[84428.3,null,null,null,null,null,0,0]},{"at":"src/lib.rs:56","column":14,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["big_orders_ship_free_and_many_of_one_cost_less"],"ms":[25745.1,55,255.4,261.4,null,2968.3,274.2,3583]},{"at":"src/lib.rs:56","column":21,"from":"/","to":"*","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[22130,59.3,268.5,284.4,null,2970,275.5,3615]},{"at":"src/lib.rs:96","column":29,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"mid-test fork","by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[11242.8,90.7,278.3,292.7,null,2893.3,262.3,3566.3]},{"at":"src/lib.rs:96","column":75,"from":"<=","to":"<","outcome":"killed","worker":0,"how":"mid-test fork","by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[71894.2,59.9,293.6,299.2,null,2834.7,250.7,3467.6]},{"at":"src/lib.rs:127","column":26,"from":"<","to":"<=","outcome":"killed","worker":0,"how":"mid-test fork","by":["eight_buyers_race_for_the_last_three"],"ms":[75361.8,75.8,320.3,327.2,null,3270.7,300.4,3994]},{"at":"src/lib.rs:132","column":41,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[14809.2,60.7,282.5,288.6,null,3089.7,265.8,3726.7]},{"at":"src/lib.rs:140","column":23,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[29328.4,64.5,264.7,283.4,null,2879.7,233.1,3481.9]},{"at":"src/lib.rs:142","column":31,"from":"+","to":"-","outcome":"killed","worker":0,"how":"mid-test fork","by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[32810.4,54.4,274.8,283.6,null,2956.7,256.1,3574.4]},{"at":"src/lib.rs:155","column":31,"from":"!=","to":"==","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[36384.9,149.9,285.8,295.7,null,2961.3,278.5,3708.5]},{"at":"src/lib.rs:155","column":44,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"mid-test fork","by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[40093.5,64.3,268.1,278.7,null,2991.1,291.3,3648.8]},{"at":"src/lib.rs:155","column":61,"from":"!=","to":"==","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[43742.3,82.2,256.4,268.3,null,2870.6,264.2,3513.3]},{"at":"src/lib.rs:179","column":29,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[47255.9,60.6,263.1,274.7,null,2865.6,222.7,3449]},{"at":"src/lib.rs:180","column":21,"from":"<","to":"<=","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[61180,72.8,266.4,273.6,null,3022,266.3,3657.3]},{"at":"src/lib.rs:180","column":25,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[50704.9,71,242.6,259.3,null,2807.5,262.2,3422.5]},{"at":"src/lib.rs:180","column":35,"from":"<=","to":"<","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[54127.8,54.7,273.7,284.9,null,2894.1,264.2,3521.3]},{"at":"src/lib.rs:180","column":40,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"own build","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[0.4,null,347.3,null,2443.6,2880.2,261.4,5932.5]},{"at":"src/lib.rs:180","column":50,"from":">","to":">=","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[57649.2,108.4,255.1,268.3,null,2859.1,269.8,3530.7]},{"at":"src/lib.rs:180","column":57,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"own build","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[5933.1,null,252.6,null,1972.1,2833.1,251.7,5309.5]},{"at":"src/lib.rs:180","column":65,"from":">","to":">=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[84428.3,null,null,null,null,null,0,0]},{"at":"src/lib.rs:184","column":48,"from":"+","to":"-","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[64837.7,82.8,286.5,295.5,null,2803.7,263.1,3470.2]},{"at":"src/lib.rs:185","column":23,"from":"==","to":"!=","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[68307.9,66.5,288.2,294.9,null,2968.8,234.5,3586.2]},{"at":"src/lib.rs:226","column":22,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[79355.9,180.4,307.5,321.7,null,1937.3,232.5,2695.1]},{"at":"src/lib.rs:227","column":22,"from":"<","to":"<=","outcome":"killed","worker":0,"how":"mid-test fork","by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[82051,59.6,306.1,328,null,342.2,236.8,989.7]}]},{"target":"postgres-orders","engine":"midtest","j":4,"prepare":{"boot_ms":26898.3,"build_ms":2880.7,"capture_ms":1194.5,"setup_ms":28944.3},"control":3816.6,"wall":34763,"trunk":34493.9,"summary":{"error":0,"killed":23,"leaked":0,"mutants":26,"score":0.8846153846153846,"survived":3,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:49","column":14,"from":">=","to":">","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[34762.8,null,null,null,null,null,0,0]},{"at":"src/lib.rs:54","column":22,"from":"*","to":"/","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[7494.8,96.9,363.1,379.5,null,4500.7,283.1,5307.2]},{"at":"src/lib.rs:55","column":17,"from":">=","to":">","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[34762.8,null,null,null,null,null,0,0]},{"at":"src/lib.rs:56","column":14,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["big_orders_ship_free_and_many_of_one_cost_less"],"ms":[8455.5,132.2,435.2,450.6,null,4496.8,347.9,5461.8]},{"at":"src/lib.rs:56","column":21,"from":"/","to":"*","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[7774.1,131.4,367.3,381.9,null,4636.6,297.7,5479.8]},{"at":"src/lib.rs:96","column":29,"from":"||","to":"&&","outcome":"killed","worker":2,"how":"mid-test fork","by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[1178.8,113.6,527.7,593.1,null,5271.1,281.2,6315.9]},{"at":"src/lib.rs:96","column":75,"from":"<=","to":"<","outcome":"killed","worker":1,"how":"mid-test fork","by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[25705.2,136.8,491.5,513.2,null,4468.2,266.3,5426.2]},{"at":"src/lib.rs:127","column":26,"from":"<","to":"<=","outcome":"killed","worker":2,"how":"mid-test fork","by":["eight_buyers_race_for_the_last_three"],"ms":[28999.8,104.1,466.9,475.8,null,4058.2,272,4958.8]},{"at":"src/lib.rs:132","column":41,"from":"-","to":"+","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[1490.4,158.9,536.6,557.9,null,5237.1,266.7,6283.4]},{"at":"src/lib.rs:140","column":23,"from":"+=","to":"-=","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[8691.5,85.1,416.2,437.6,null,4514.7,328.2,5412.1]},{"at":"src/lib.rs:142","column":31,"from":"+","to":"-","outcome":"killed","worker":2,"how":"mid-test fork","by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[12802.1,88.1,396.8,422.7,null,4522.7,257.2,5329.8]},{"at":"src/lib.rs:155","column":31,"from":"!=","to":"==","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[13254,99.2,373.2,385.5,null,4725.5,277.7,5519.4]},{"at":"src/lib.rs:155","column":44,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"mid-test fork","by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[13917.4,100.2,438.9,469,null,4814.5,288.3,5706.8]},{"at":"src/lib.rs:155","column":61,"from":"!=","to":"==","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[14103.9,100,490.1,531.8,null,4623,276.2,5582.7]},{"at":"src/lib.rs:179","column":29,"from":"-","to":"+","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[18132,111.9,344,359.2,null,4518.9,295.7,5324.6]},{"at":"src/lib.rs:180","column":21,"from":"<","to":"<=","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[23456.7,77.8,404.3,414.9,null,4748.6,263.2,5543]},{"at":"src/lib.rs:180","column":25,"from":"||","to":"&&","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[18774.3,96.5,382.3,399.2,null,4387.6,327.7,5275.2]},{"at":"src/lib.rs:180","column":35,"from":"<=","to":"<","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[19624.3,114.8,507.8,532.2,null,4437,259,5375.8]},{"at":"src/lib.rs:180","column":40,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"own build","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[0.3,null,411.5,null,3577.4,4077.1,388.9,8455]},{"at":"src/lib.rs:180","column":50,"from":">","to":">=","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[19843.1,66.6,477.3,487.4,null,4477.3,288.3,5358.9]},{"at":"src/lib.rs:180","column":57,"from":"||","to":"&&","outcome":"killed","worker":1,"how":"own build","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[0.5,null,374.9,null,3489.9,4462.8,349.5,8677.1]},{"at":"src/lib.rs:180","column":65,"from":">","to":">=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[34762.9,null,null,null,null,null,0,0]},{"at":"src/lib.rs:184","column":48,"from":"+","to":"-","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[24049.6,95,379.3,404.4,null,4750.3,360.4,5652.6]},{"at":"src/lib.rs:185","column":23,"from":"==","to":"!=","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[25000.2,84,593.6,621.1,null,4766.1,259.4,5779.2]},{"at":"src/lib.rs:226","column":22,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[31380.5,123.3,420.8,432.6,null,2583.2,218,3382.1]},{"at":"src/lib.rs:227","column":22,"from":"<","to":"<=","outcome":"killed","worker":1,"how":"mid-test fork","by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[31538.1,70.7,439.5,452,null,380.6,234.3,1158.8]}]},{"target":"postgres-orders","engine":"midtest","j":8,"prepare":{"boot_ms":27830.9,"build_ms":3428.7,"capture_ms":2136.7,"setup_ms":29510.8},"control":3801.4,"wall":31019.3,"trunk":30629.2,"summary":{"error":0,"killed":23,"leaked":0,"mutants":26,"score":0.8846153846153846,"survived":3,"timeout":0,"unviable":0},"mutants":[{"at":"src/lib.rs:49","column":14,"from":">=","to":">","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[31019.2,null,null,null,null,null,0,0]},{"at":"src/lib.rs:54","column":22,"from":"*","to":"/","outcome":"killed","worker":4,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[1615,98.2,980.2,1043,null,8740.9,328.2,10286.9]},{"at":"src/lib.rs:55","column":17,"from":">=","to":">","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[31019.3,null,null,null,null,null,0,0]},{"at":"src/lib.rs:56","column":14,"from":"-","to":"+","outcome":"killed","worker":6,"how":"mid-test fork","by":["big_orders_ship_free_and_many_of_one_cost_less"],"ms":[2214.3,182.8,1214.7,1242.3,null,8421.8,441.5,10405.5]},{"at":"src/lib.rs:56","column":21,"from":"/","to":"*","outcome":"killed","worker":5,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","big_orders_ship_free_and_many_of_one_cost_less"],"ms":[1807,174.1,1034.9,1080.6,null,8510,336.1,10248.1]},{"at":"src/lib.rs:96","column":29,"from":"||","to":"&&","outcome":"killed","worker":2,"how":"mid-test fork","by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[1073.8,103.4,529,554,null,8062.6,303.7,9073.5]},{"at":"src/lib.rs:96","column":75,"from":"<=","to":"<","outcome":"killed","worker":5,"how":"mid-test fork","by":["an_order_that_cannot_be_filled_leaves_nothing_behind"],"ms":[22037.5,151.1,713.3,761.5,null,6502.4,280.9,7816.4]},{"at":"src/lib.rs:127","column":26,"from":"<","to":"<=","outcome":"killed","worker":0,"how":"mid-test fork","by":["eight_buyers_race_for_the_last_three"],"ms":[22832.8,129.4,988.4,998.5,null,5823.4,293.3,7404.1]},{"at":"src/lib.rs:132","column":41,"from":"-","to":"+","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[1374.4,123.7,766.7,820.4,null,8833.6,354.8,10187.1]},{"at":"src/lib.rs:140","column":23,"from":"+=","to":"-=","outcome":"killed","worker":7,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","a_request_sent_twice_is_one_order","an_order_sets_goods_aside_and_is_paid_once","eight_buyers_race_for_the_last_three"],"ms":[2664.3,166.1,853.1,872.5,null,8220,548.3,9918]},{"at":"src/lib.rs:142","column":31,"from":"+","to":"-","outcome":"killed","worker":2,"how":"mid-test fork","by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[10147.3,174.1,756.4,777.3,null,7558.3,331.9,9012.6]},{"at":"src/lib.rs:155","column":31,"from":"!=","to":"==","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[11563.4,155.7,665.9,704.1,null,7667.1,320.7,8946.2]},{"at":"src/lib.rs:155","column":44,"from":"||","to":"&&","outcome":"killed","worker":4,"how":"mid-test fork","by":["an_order_sets_goods_aside_and_is_paid_once"],"ms":[11901.9,153.1,604.8,619.8,null,7690.9,361.9,8907.5]},{"at":"src/lib.rs:155","column":61,"from":"!=","to":"==","outcome":"killed","worker":5,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back","an_order_sets_goods_aside_and_is_paid_once"],"ms":[12168,136.8,781.4,801.8,null,8330.1,403.2,9740.5]},{"at":"src/lib.rs:179","column":29,"from":"-","to":"+","outcome":"killed","worker":7,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[12582.5,168.7,760,822.4,null,8107,430.6,9603.2]},{"at":"src/lib.rs:180","column":21,"from":"<","to":"<=","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[19160,164.9,780,798.4,null,7091.6,424.3,8577.3]},{"at":"src/lib.rs:180","column":25,"from":"||","to":"&&","outcome":"killed","worker":6,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[12842,181.2,779.1,810.3,null,8217.4,370.2,9639]},{"at":"src/lib.rs:180","column":35,"from":"<=","to":"<","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[13101.4,222,1041.3,1070.2,null,7926.2,368.5,9674.2]},{"at":"src/lib.rs:180","column":40,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"own build","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[0.3,null,379.7,null,4495.8,7753.4,401.6,13030.5]},{"at":"src/lib.rs:180","column":50,"from":">","to":">=","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[13507.5,139.9,995,1022.7,null,8112.1,323.9,9730.9]},{"at":"src/lib.rs:180","column":57,"from":"||","to":"&&","outcome":"killed","worker":1,"how":"own build","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[0.4,null,317.7,null,4636,7774.1,429.6,13157.4]},{"at":"src/lib.rs:180","column":65,"from":">","to":">=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[31019.3,null,null,null,null,null,0,0]},{"at":"src/lib.rs:184","column":48,"from":"+","to":"-","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[20509.7,172.2,1033.2,1055.7,null,6985.4,310.9,8654.3]},{"at":"src/lib.rs:185","column":23,"from":"==","to":"!=","outcome":"killed","worker":4,"how":"mid-test fork","by":["a_refund_has_limits_and_a_full_one_puts_the_goods_back"],"ms":[20881.9,100,826.8,859.7,null,6953.8,329.6,8399.5]},{"at":"src/lib.rs:226","column":22,"from":"+=","to":"-=","outcome":"killed","worker":1,"how":"mid-test fork","by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[26370.9,258.1,715.6,742.4,null,3333.8,262.1,4648.1]},{"at":"src/lib.rs:227","column":22,"from":"<","to":"<=","outcome":"killed","worker":6,"how":"mid-test fork","by":["old_orders_leave_the_live_tables_with_all_they_have"],"ms":[26699.7,126.9,845.5,865.5,null,669.1,262.4,2018.7]}]},{"target":"stateful-ledger","engine":"midtest","j":1,"prepare":{"boot_ms":26684.6,"build_ms":2551.2,"capture_ms":488.1,"setup_ms":6023.6},"control":980.5,"wall":14308.5,"trunk":13870.7,"summary":{"error":0,"killed":10,"leaked":0,"mutants":15,"score":0.7857142857142857,"survived":3,"timeout":1,"unviable":1},"mutants":[{"at":"src/lib.rs:31","column":13,"from":"*","to":"/","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","fees_are_a_share_with_a_floor"],"ms":[1455.1,64.3,237.4,248.7,null,190.6,216.7,742.5]},{"at":"src/lib.rs:31","column":24,"from":"/","to":"*","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced","a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","fees_are_a_share_with_a_floor"],"ms":[2200.9,52.3,284.6,291.5,null,223.4,237.4,828.7]},{"at":"src/lib.rs:35","column":31,"from":"+","to":"-","outcome":"unviable","worker":0,"how":"own build","by":[],"ms":[0.3,null,294.6,null,911.7,null,248.4,1454.6]},{"at":"src/lib.rs:81","column":19,"from":"<=","to":"<","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[14308.3,null,null,null,null,null,0,0]},{"at":"src/lib.rs:81","column":24,"from":"||","to":"&&","outcome":"killed","worker":0,"how":"mid-test fork","by":["senseless_transfers_change_nothing"],"ms":[10420.1,66.2,246.2,260.7,null,72.9,209.5,633.7]},{"at":"src/lib.rs:81","column":32,"from":"==","to":"!=","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","senseless_transfers_change_nothing"],"ms":[11054,115,244.5,251.8,null,83.3,185.7,657.2]},{"at":"src/lib.rs:84","column":12,"from":"!","to":"","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed"],"ms":[11711.4,62,251.6,263.8,null,71.2,216.1,637.7]},{"at":"src/lib.rs:87","column":28,"from":"+","to":"-","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee"],"ms":[12349.2,70,262.3,271.5,null,80.7,244,685.2]},{"at":"src/lib.rs:88","column":45,"from":"+","to":"-","outcome":"killed","worker":0,"how":"mid-test fork","by":["an_overdraft_is_used_and_not_passed"],"ms":[13034.7,47.1,271,278.4,null,77.1,197,623.2]},{"at":"src/lib.rs:89","column":22,"from":"<","to":"<=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[14308.5,null,null,null,null,null,0,0]},{"at":"src/lib.rs:102","column":17,"from":"<=","to":"<","outcome":"killed","worker":0,"how":"mid-test fork","by":["the_sixth_transfer_in_a_minute_is_too_many"],"ms":[13657.9,49.3,266.6,276.4,null,70.9,232.8,650.1]},{"at":"src/lib.rs:108","column":60,"from":">","to":">=","outcome":"timeout","worker":0,"how":"mid-test fork","by":[],"ms":[5336.2,60.7,303.8,320,null,4455.4,213.6,5083.8]},{"at":"src/lib.rs:115","column":35,"from":"/","to":"*","outcome":"survived","worker":0,"how":"mid-test fork","by":[],"ms":[3029.7,56.5,289.4,304,null,195,207.6,792.3]},{"at":"src/lib.rs:117","column":39,"from":"-","to":"+","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[3822,96.1,243.7,248.7,null,217,195.1,791.2]},{"at":"src/lib.rs:119","column":21,"from":"+=","to":"-=","outcome":"killed","worker":0,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[4613.2,63,248.6,258.7,null,190.3,189.6,722.8]}]},{"target":"stateful-ledger","engine":"midtest","j":4,"prepare":{"boot_ms":26724.7,"build_ms":2483,"capture_ms":551.8,"setup_ms":7157.3},"control":970.2,"wall":7239.9,"trunk":4211,"summary":{"error":0,"killed":10,"leaked":0,"mutants":15,"score":0.7857142857142857,"survived":3,"timeout":1,"unviable":1},"mutants":[{"at":"src/lib.rs:31","column":13,"from":"*","to":"/","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","fees_are_a_share_with_a_floor"],"ms":[420.1,59.5,368.7,385.8,null,443.6,235.3,1154.8]},{"at":"src/lib.rs:31","column":24,"from":"/","to":"*","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced","a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","fees_are_a_share_with_a_floor"],"ms":[523.1,82.9,488.8,505.1,null,447.6,305.6,1393.4]},{"at":"src/lib.rs:35","column":31,"from":"+","to":"-","outcome":"unviable","worker":0,"how":"own build","by":[],"ms":[0.3,null,248.9,null,1372.8,null,325.2,1946.9]},{"at":"src/lib.rs:81","column":19,"from":"<=","to":"<","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[7239.9,null,null,null,null,null,0,0]},{"at":"src/lib.rs:81","column":24,"from":"||","to":"&&","outcome":"killed","worker":3,"how":"mid-test fork","by":["senseless_transfers_change_nothing"],"ms":[2397.8,133.5,340.4,355.1,null,166.2,275.6,975.4]},{"at":"src/lib.rs:81","column":32,"from":"==","to":"!=","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","senseless_transfers_change_nothing"],"ms":[2590.9,111.9,313.7,350,null,116.3,261.7,880.5]},{"at":"src/lib.rs:84","column":12,"from":"!","to":"","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed"],"ms":[3020.7,97.2,270.8,278.4,null,147.7,351.4,917]},{"at":"src/lib.rs:87","column":28,"from":"+","to":"-","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee"],"ms":[3373.2,102.5,321,342.9,null,166.8,253.3,895.2]},{"at":"src/lib.rs:88","column":45,"from":"+","to":"-","outcome":"killed","worker":1,"how":"mid-test fork","by":["an_overdraft_is_used_and_not_passed"],"ms":[3522.9,83.5,371.6,388.8,null,133.1,233.4,868.1]},{"at":"src/lib.rs:89","column":22,"from":"<","to":"<=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[7239.9,null,null,null,null,null,0,0]},{"at":"src/lib.rs:102","column":17,"from":"<=","to":"<","outcome":"killed","worker":2,"how":"mid-test fork","by":["the_sixth_transfer_in_a_minute_is_too_many"],"ms":[3938,105.5,270.6,277,null,100.8,215.4,734.1]},{"at":"src/lib.rs:108","column":60,"from":">","to":">=","outcome":"timeout","worker":0,"how":"mid-test fork","by":[],"ms":[2218.4,73.5,301.5,333.1,null,4372.3,220.9,5021.4]},{"at":"src/lib.rs:115","column":35,"from":"/","to":"*","outcome":"survived","worker":3,"how":"mid-test fork","by":[],"ms":[670.4,113.8,412.8,423.6,null,419.5,340,1346.9]},{"at":"src/lib.rs:117","column":39,"from":"-","to":"+","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[1578.2,83.4,253.8,265.6,null,317.4,272.4,962.1]},{"at":"src/lib.rs:119","column":21,"from":"+=","to":"-=","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[1916.6,143.4,275.9,284,null,316.2,342,1104]}]},{"target":"stateful-ledger","engine":"midtest","j":8,"prepare":{"boot_ms":26879.7,"build_ms":2742.4,"capture_ms":706.9,"setup_ms":6603.1},"control":885.2,"wall":6603.3,"trunk":3746,"summary":{"error":0,"killed":10,"leaked":0,"mutants":15,"score":0.7857142857142857,"survived":3,"timeout":1,"unviable":1},"mutants":[{"at":"src/lib.rs:31","column":13,"from":"*","to":"/","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","fees_are_a_share_with_a_floor"],"ms":[391.4,61.4,317.8,363.4,null,1255.4,327.1,2031.4]},{"at":"src/lib.rs:31","column":24,"from":"/","to":"*","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced","a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","fees_are_a_share_with_a_floor"],"ms":[484.3,91.7,480.6,527.9,null,939.1,414.2,2059.1]},{"at":"src/lib.rs:35","column":31,"from":"+","to":"-","outcome":"unviable","worker":0,"how":"own build","by":[],"ms":[0.2,null,284.7,null,1410.9,null,307.2,2002.7]},{"at":"src/lib.rs:81","column":19,"from":"<=","to":"<","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[6603.3,null,null,null,null,null,0,0]},{"at":"src/lib.rs:81","column":24,"from":"||","to":"&&","outcome":"killed","worker":6,"how":"mid-test fork","by":["senseless_transfers_change_nothing"],"ms":[2298.3,112,400.7,422.9,null,172.3,355.2,1105.6]},{"at":"src/lib.rs:81","column":32,"from":"==","to":"!=","outcome":"killed","worker":1,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed","senseless_transfers_change_nothing"],"ms":[2469.6,163,436.1,463.7,null,196.6,331.5,1188.7]},{"at":"src/lib.rs:84","column":12,"from":"!","to":"","outcome":"killed","worker":2,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee","an_id_moves_money_once","an_overdraft_is_used_and_not_passed"],"ms":[2695.4,102.8,425.2,457.7,null,165.7,301.8,1063.4]},{"at":"src/lib.rs:87","column":28,"from":"+","to":"-","outcome":"killed","worker":3,"how":"mid-test fork","by":["a_transfer_moves_money_and_the_payer_pays_the_fee"],"ms":[2843.2,128.7,487.7,496.8,null,221.9,284.8,1167.1]},{"at":"src/lib.rs:88","column":45,"from":"+","to":"-","outcome":"killed","worker":4,"how":"mid-test fork","by":["an_overdraft_is_used_and_not_passed"],"ms":[3043.2,133.5,460.4,490.7,null,145.1,242.1,1076.5]},{"at":"src/lib.rs:89","column":22,"from":"<","to":"<=","outcome":"survived","worker":0,"how":"no difference","by":[],"ms":[6603.3,null,null,null,null,null,0,0]},{"at":"src/lib.rs:102","column":17,"from":"<=","to":"<","outcome":"killed","worker":5,"how":"mid-test fork","by":["the_sixth_transfer_in_a_minute_is_too_many"],"ms":[3325.9,198.8,364.1,385.4,null,87.5,264.5,979]},{"at":"src/lib.rs:108","column":60,"from":">","to":">=","outcome":"timeout","worker":0,"how":"mid-test fork","by":[],"ms":[2080.3,83,351.2,361,null,3841.2,209.9,4523]},{"at":"src/lib.rs:115","column":35,"from":"/","to":"*","outcome":"survived","worker":3,"how":"mid-test fork","by":[],"ms":[670.7,89.7,593.1,626.5,null,658.6,381.3,1831.7]},{"at":"src/lib.rs:117","column":39,"from":"-","to":"+","outcome":"killed","worker":4,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[863.6,106.3,523.9,548.5,null,496.5,369.9,1592.5]},{"at":"src/lib.rs:119","column":21,"from":"+=","to":"-=","outcome":"killed","worker":5,"how":"mid-test fork","by":["a_batch_pays_all_that_waits_and_keeps_the_books_balanced"],"ms":[1093,187,398.8,417,null,585.5,313.1,1567.5]}]}]</script>
 <!-- The lines that were mutated, from examples/. -->
-<script type="application/json" id="code">{"stateful-ledger":{"src/lib.rs:31":"    (amount * FEE_RATE / 10_000).max(FEE_LEAST)","src/lib.rs:35":"    \"ledger:seen:\".to_owned() + id","src/lib.rs:81":"        if amount <= 0 || from == to {","src/lib.rs:84":"        if !self.claim(id)? {","src/lib.rs:87":"        let total = amount + fee(amount);","src/lib.rs:88":"        let available = self.balance(from)? + self.overdraft(from)?;","src/lib.rs:89":"        if available < total {","src/lib.rs:102":"        Ok(used <= PER_MINUTE)","src/lib.rs:108":"        while self.redis.int(&[\"LLEN\", \"ledger:payouts\"])? > 0 {","src/lib.rs:115":"            let fee = fee(amount) / 2;","src/lib.rs:117":"            self.post(account, amount - fee)?;","src/lib.rs:119":"            settled += amount;"},"postgres-orders":{"src/lib.rs:49":"    if goods >= FREE_SHIPPING { 0 } else { SHIPPING }","src/lib.rs:54":"    let full = price * quantity;","src/lib.rs:55":"    if quantity >= BULK {","src/lib.rs:56":"        full - full / 10","src/lib.rs:96":"        if lines.is_empty() || lines.iter().any(|(_, quantity)| *quantity <= 0) {","src/lib.rs:127":"                if stock < quantity {","src/lib.rs:132":"                    &[&product, &(stock - quantity)],","src/lib.rs:140":"                goods += cost;","src/lib.rs:142":"            let total = goods + shipping(goods);","src/lib.rs:155":"            if found.text(0)? != \"pending\" || found.int(1)? != amount {","src/lib.rs:179":"            let left = paid - refunded;","src/lib.rs:180":"            if days < 0 || amount <= 0 || amount > left || days > RETURN_DAYS {","src/lib.rs:184":"            pg.query(sql, &[&order, &(refunded + amount)])?;","src/lib.rs:185":"            if amount == left {","src/lib.rs:226":"            archived += moved;","src/lib.rs:227":"            if moved < BATCH {"}}</script>
+<script type="application/json" id="code">{"postgres-settlement":{"src/lib.rs:27":"    (amount * FEE_RATE / 10_000).max(FEE_LEAST)","src/lib.rs:75":"            if amount > REVIEW || amount + fee > balance {","src/lib.rs:78":"                settled.held += 1;","src/lib.rs:83":"                &[&seller, &(balance - amount - fee)],","src/lib.rs:89":"            settled.paid += 1;","src/lib.rs:90":"            settled.paid_cents += amount;","src/lib.rs:91":"            settled.fee_cents += fee;"},"postgres-orders":{"src/lib.rs:49":"    if goods >= FREE_SHIPPING { 0 } else { SHIPPING }","src/lib.rs:54":"    let full = price * quantity;","src/lib.rs:55":"    if quantity >= BULK {","src/lib.rs:56":"        full - full / 10","src/lib.rs:96":"        if lines.is_empty() || lines.iter().any(|(_, quantity)| *quantity <= 0) {","src/lib.rs:127":"                if stock < quantity {","src/lib.rs:132":"                    &[&product, &(stock - quantity)],","src/lib.rs:140":"                goods += cost;","src/lib.rs:142":"            let total = goods + shipping(goods);","src/lib.rs:155":"            if found.text(0)? != \"pending\" || found.int(1)? != amount {","src/lib.rs:179":"            let left = paid - refunded;","src/lib.rs:180":"            if days < 0 || amount <= 0 || amount > left || days > RETURN_DAYS {","src/lib.rs:184":"            pg.query(sql, &[&order, &(refunded + amount)])?;","src/lib.rs:185":"            if amount == left {","src/lib.rs:226":"            archived += moved;","src/lib.rs:227":"            if moved < BATCH {"},"stateful-ledger":{"src/lib.rs:31":"    (amount * FEE_RATE / 10_000).max(FEE_LEAST)","src/lib.rs:35":"    \"ledger:seen:\".to_owned() + id","src/lib.rs:81":"        if amount <= 0 || from == to {","src/lib.rs:84":"        if !self.claim(id)? {","src/lib.rs:87":"        let total = amount + fee(amount);","src/lib.rs:88":"        let available = self.balance(from)? + self.overdraft(from)?;","src/lib.rs:89":"        if available < total {","src/lib.rs:102":"        Ok(used <= PER_MINUTE)","src/lib.rs:108":"        while self.redis.int(&[\"LLEN\", \"ledger:payouts\"])? > 0 {","src/lib.rs:115":"            let fee = fee(amount) / 2;","src/lib.rs:117":"            self.post(account, amount - fee)?;","src/lib.rs:119":"            settled += amount;"}}</script>
 <script>
 const $ = (id) => document.getElementById(id);
 const runs = JSON.parse($("runs").textContent);
 const code = JSON.parse($("code").textContent);
 const controls = $("controls");
-const STEPS = ["fork", "build", "test", "gone"];
-const DOES = { fork: "fork", build: "build", test: "tests", gone: "remove" };
+const STEPS = { "mid-test fork": ["stop", "fork", "test", "gone"], "own build": ["fork", "build", "test", "gone"] };
+const DOES = { stop: "capture", fork: "fork", build: "build", test: "tests", gone: "remove" };
+const FORKED = "mid-test fork";
+const ALIKE = "no difference";
 const FILL = {
+  "postgres-settlement": ["PostgreSQL", "Installing PostgreSQL and loading a marketplace with 303 payouts. This happens once."],
   "postgres-orders": ["PostgreSQL", "Installing PostgreSQL and loading 460,500 rows. This happens once."],
   "stateful-ledger": ["Redis", "Installing Redis and running 282,252 commands to fill it. This happens once."],
 };
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
 const short = (ms) => (ms < 1000 ? `${Math.floor(ms)} ms` : seconds(ms));
+const plural = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
 const escape = (text) => text.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 let run, plan, place, now, picked, playing = false, last;
@@ -385,117 +490,145 @@ let follow = true;
 
 // The recorded steps end to end. The few milliseconds between two steps are not
 // in the JSON, so they are missing here too.
-function schedule({ prepare, control, wall, mutants }) {
+function schedule({ prepare, control, wall, trunk, mutants }) {
   const filled = prepare.boot_ms + prepare.setup_ms;
   const built = filled + prepare.build_ms;
   const captured = built + prepare.capture_ms;
   const first = captured + control;
   return {
-    boot: prepare.boot_ms, filled, built, captured, first, end: first + wall,
-    mutants: mutants.map(({ ms: [started, fork, build, test, , total] }) => {
-      const start = first + started;
-      const steps = [start, start + fork, start + fork + build, start + fork + build + (test ?? 0), start + total];
-      return { start, end: start + total, steps };
+    boot: prepare.boot_ms, filled, built, captured, first, end: first + wall, trunk: first + trunk,
+    // The mid-test run starts to play a moment before its tests do.
+    from: first - 700,
+    mutants: mutants.map(({ how, ms: [started, capture, fork, active, build, test, , total] }) => {
+      // One that never made a difference is decided when the unmutated tests have passed.
+      const start = first + (how === ALIKE ? trunk : started);
+      const steps = [start];
+      for (const took of how === FORKED ? [capture, active, test] : [fork, build, test]) steps.push(steps.at(-1) + (took ?? 0));
+      return { start, end: start + total, steps: [...steps, start + total] };
     }),
   };
 }
 
+const svgText = (x, y, words, kind = "", more = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" class="${kind}" ${more}>${words}</text>`;
+const hitArea = (rect, i, a, b, y, h) => {
+  const { outcome, worker } = run.mutants[i];
+  return rect(a, b, y, h, `class="hit" role="button" data-i="${i}" tabindex="-1" aria-pressed="false" aria-label="Mutant ${i + 1}, ${outcome}, worker ${worker + 1}, ${seconds(plan.mutants[i].end - plan.mutants[i].start)}"`);
+};
+
 function draw() {
-  const { j, mutants } = run;
   const width = $("chart").clientWidth;
   // On a phone time runs down the page.
   const tall = width < 680;
-  const length = tall ? Math.min(1000, Math.max(680, plan.end * 0.0068)) : width;
-  const top = tall ? 0 : 40;
-  const left = tall ? 46 : 0;
-  const gap = { 1: 0, 4: tall ? 8 : 14, 8: tall ? 4 : 7 }[j];
-  const lane = tall ? (width - left - 7 * 4) / j * (j === 1 ? 0.5 : 1) : { 1: 64, 4: 34, 8: 18 }[j];
-  const spread = j * lane + (j - 1) * gap;
-  const across = tall ? left : top + (190 - spread) / 2;
-  const bundle = across + (spread - j * lane) / 2;
-  const at = (t) => (t / plan.end) * length;
-  place = { at, tall };
-
-  const rect = (a, b, y, h, attributes) => {
-    const [x, w] = [at(a), Math.max(0, at(b) - at(a))];
-    const [X, Y, W, H] = tall ? [y, x, h, w] : [x, y, w, h];
-    return `<rect x="${X.toFixed(2)}" y="${Y.toFixed(2)}" width="${W.toFixed(2)}" height="${H.toFixed(2)}" ${attributes}/>`;
-  };
-  const text = (x, y, words, kind = "", more = "") => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" class="${kind}" ${more}>${words}</text>`;
-  const [database] = FILL[run.target];
-
-  let marks = "", names = "";
-  const trunk = [
-    ["boot", 0, plan.boot, ["Boot"]],
-    ["fill", plan.boot, plan.filled, [`Install and fill ${database}`, `Set up ${database}`, database]],
-    ["build", plan.filled, plan.built, ["Build"]],
-  ];
-  for (const [kind, a, b, titles] of trunk) {
-    marks += rect(a, b, bundle, j * lane, `class="${kind}"`);
-    const room = at(b) - at(a);
-    const [x, y] = tall ? [bundle + 14, at(a) + 24] : [at(a) + 14, bundle + (j * lane) / 2 - 4];
-    const words = titles.find((name) => (tall ? room > 48 : room > name.length * 9 + 20));
-    if (!words) continue;
-    names += text(x, y, words, `big on-${kind}`) + text(x, y + 20, seconds(b - a), `on-${kind}`);
-  }
-  // The capture and the control fork: one machine turns into j of them.
-  const [from, to] = [at(plan.built), at(plan.first)];
-  for (let i = 0; i < j; i++) {
-    const [y0, y1] = [bundle + i * lane, across + i * (lane + gap)];
-    const turn = Math.min(Math.abs(y1 - y0), to - from) / 2;
-    const middle = (from + to) / 2;
-    const corners = [[from, y0], [middle - turn, y0], [middle + turn, y1], [to, y1], [to, y1 + lane], [middle + turn, y1 + lane], [middle - turn, y0 + lane], [from, y0 + lane]];
-    marks += `<path class="split" d="M${corners.map(([x, y]) => (tall ? [y, x] : [x, y]).map((n) => n.toFixed(2)).join()).join("L")}Z"/>`;
-  }
-  const rooms = plan.mutants.map(({ steps }) => at(steps[2]) - at(steps[1])).sort((a, b) => a - b);
-  const named = tall ? lane > 34 : rooms[rooms.length >> 1] > 36 && lane > 15;
-  let hits = "";
-  mutants.forEach((mutant, i) => {
-    const { start, end, steps } = plan.mutants[i];
-    const y = across + mutant.worker * (lane + gap);
-    STEPS.forEach((step, k) => { marks += rect(steps[k], steps[k + 1], y, lane, `class="${step}"`); });
-    if (mutant.outcome === "survived" || mutant.outcome === "timeout") {
-      const mark = Math.min(8, lane / 3);
-      marks += rect(start, end, tall ? y : y + lane - mark, mark, `class="${mutant.outcome}"`);
-    }
-    const [a, room] = [at(steps[1]), at(steps[2]) - at(steps[1])];
-    if (named && room > (tall ? 16 : i < 9 ? 22 : 30)) {
-      names += tall ? text(y + 12, a + Math.min(room / 2 + 5, 18), `m${i + 1}`, "m") : text(a + 4, y + (lane > 20 ? lane / 2 + 2 : 13), `m${i + 1}`, "m");
-    }
-    hits += rect(start, end, y, lane, `class="hit" role="button" data-i="${i}" tabindex="-1" aria-pressed="false" aria-label="Mutant ${i + 1}, ${mutant.outcome}, worker ${mutant.worker + 1}, ${seconds(end - start)}"`);
-  });
-
-  const height = tall ? length + 2 : top + 190 + 44;
-  const step = plan.end > 150000 ? 20000 : 10000;
-  let frame = "";
-  for (let t = 0; t <= plan.end; t += step) {
-    if (tall) frame += text(0, Math.max(11, at(t) + 5), `${t / 1000} s`);
-    else frame += `<path class="tick" d="M${at(t).toFixed(1)} ${top + 200}v8"/>` + text(at(t), top + 224, `${t / 1000} s`, "", t ? 'text-anchor="middle"' : "");
-  }
-  const forks = `${mutants.length} live forks, ${j === 1 ? "one" : { 4: "four", 8: "eight" }[j]} at a time: ${seconds(run.wall)}`;
-  const once = `One VM, prepared once: ${seconds(plan.built)}`;
-  const live = `Captured while running: ${short(run.prepare.capture_ms)}`;
-  // The second title starts where the forks do, unless the first is in the way or the edge is near.
-  const beside = Math.max(at(plan.first), once.length * (width < 860 ? 9.6 : 11.2) + 16);
-  if (!tall) frame += text(0, 20, once, "title") + (beside + forks.length * 9.5 < width ? text(beside, 20, forks, "title") : text(width, 20, forks, "title", 'text-anchor="end"'));
-  if (!tall) {
-    const x = at(plan.built);
-    frame += `<path class="tick" d="M${x.toFixed(1)} ${bundle - 20}V${bundle}"/>` + (x > 225 ? text(x - 8, bundle - 9, live, "live", 'text-anchor="end"') : text(x + 8, bundle - 9, live, "live"));
-  }
-  $("sum").textContent = `${once}. ${live}. Then ${forks}.`;
-
+  const { height, marks, names, hits, frame, head } = drawTrunk(width, tall);
+  for (const one of $("key").querySelectorAll("[data-of]")) one.hidden = !run.mutants.some(({ how, outcome }) => [how, outcome].includes(one.dataset.of));
   $("chart").innerHTML = `<svg height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="Timeline of the run. Use the arrow keys to go from mutant to mutant.">
 <defs><clipPath id="past"><rect id="done" width="${width}" height="${height}"/></clipPath><g id="marks">${marks}</g></defs>
 ${frame}<use href="#marks" opacity="0.32"/><g class="ahead">${names}</g><g clip-path="url(#past)"><use href="#marks"/>${names}</g>${hits}
-<g id="head"><path class="head" d="${tall ? `M${left - 6} 0H${width}` : `M0 ${top - 6}V${top + 208}`}"/></g></svg>`;
+<g id="head"><path class="head" d="${head}"/></g></svg>`;
+}
+
+// One run of the tests as a stripe, and every fork leaving it where the test stood
+// still. The first fork has the lowest lane, so that no fork crosses another.
+function drawTrunk(width, tall) {
+  const { mutants } = run;
+  const forks = mutants.map((one, i) => i).filter((i) => mutants[i].how !== ALIKE).sort((a, b) => plan.mutants[a].start - plan.mutants[b].start);
+  const without = mutants.map((one, i) => i).filter((i) => mutants[i].how === ALIKE);
+  const length = tall ? 860 : width;
+  // The preparation is much longer than the tests, and gets a scale of its own.
+  const [before, after] = [length * (tall ? 0.2 : 0.24), length - (tall ? 24 : 40)];
+  const at = (t) => (t < plan.first ? (t / plan.first) * before : before + ((t - plan.first) / (plan.end - plan.first)) * (after - before));
+  const time = (x) => (x < before ? (x / before) * plan.first : plan.first + ((x - before) / (after - before)) * (plan.end - plan.first));
+  place = { at, time, tall, length };
+
+  const top = tall ? 46 : 40;
+  const [thick, pitch] = tall ? [30, Math.min(26, (width - top - 30 - 22) / forks.length)] : [44, Math.min(17, 300 / forks.length)];
+  const wide = pitch * 0.76;
+  const across = (k) => top + thick + (tall ? 14 : 18) + (forks.length - 1 - k) * pitch;
+  const bar = (x0, x1, y, h, attributes) => {
+    const [X, Y, W, H] = tall ? [y, x0, h, x1 - x0] : [x0, y, x1 - x0, h];
+    return `<rect x="${X.toFixed(2)}" y="${Y.toFixed(2)}" width="${Math.max(0, W).toFixed(2)}" height="${Math.max(0, H).toFixed(2)}" ${attributes}/>`;
+  };
+  const rect = (a, b, y, h, attributes) => bar(at(a), at(b), y, h, attributes);
+  const line = (points, attributes) => `<path d="M${points.map(([x, y]) => (tall ? [y, x] : [x, y]).map((n) => n.toFixed(2)).join()).join("L")}" ${attributes}/>`;
+
+  const stops = forks.filter((i) => mutants[i].how === FORKED);
+  const [first, final] = [plan.mutants[stops[0]].start, plan.mutants[stops.at(-1)].steps[1]];
+  let marks = rect(0, plan.boot, top, thick, 'class="boot"') + rect(plan.boot, plan.filled, top, thick, 'class="fill"') + rect(plan.filled, plan.built, top, thick, 'class="build"');
+  marks += rect(plan.built, first, top, thick, 'class="trunk"') + rect(final, plan.trunk, top, thick, 'class="trunk"');
+  // For the settlement, three stripes from the first stop to the last: its three open transactions.
+  const [open, stripe] = run.target === "postgres-settlement" ? [[0, 1, 2], thick * 0.28] : [[0], thick];
+  let since = first;
+  const stretch = (a, b, kind) => open.map((k) => rect(a, b, top + (k * (thick - stripe)) / 2, stripe, `class="${kind}"`)).join("");
+  let names = "", hits = "";
+  forks.forEach((i, k) => {
+    const { start, end, steps } = plan.mutants[i];
+    const { outcome, how } = mutants[i];
+    // One with a build of its own is forked from the first point, before the tests.
+    const [captured, active, built, tested] = how === FORKED ? [steps[1], steps[2], steps[2], steps[3]] : steps;
+    if (how === FORKED) {
+      marks += stretch(since, start, "trunk") + stretch(start, captured, "stop");
+      since = captured;
+    }
+    const middle = across(k) + wide / 2;
+    const [x, turn] = [at(captured) + 5, 8];
+    const gap = wide * 0.31;
+    for (const o of [-gap, 0, gap]) {
+      const bend = 0.414 * o;
+      marks += line([[x + o, top + thick], [x + o, middle - turn - bend], [x + turn + bend, middle - o], [Math.max(at(active), x + turn + bend), middle - o]], 'class="branch"');
+    }
+    marks += rect(active, built, across(k), wide, 'class="build"') + rect(built, tested, across(k), wide, 'class="test"') + rect(tested, end, across(k), wide, 'class="gone"');
+    if (outcome === "survived" || outcome === "timeout") marks += rect(active, end, across(k) + wide * 0.6, wide * 0.4, `class="${outcome}"`);
+    names += tall ? svgText(middle, at(end) + (pitch < 16 && k % 2 ? 26 : 14), i + 1, "m", 'text-anchor="middle"') : svgText(at(end) + 6, middle + 4.5, `m${i + 1}`, "m");
+    hits += hitArea(rect, i, captured, end, across(k), wide);
+  });
+  // Nothing to fork for: they go on the stripe's end, where the tests had passed with them.
+  const passed = at(plan.trunk);
+  const part = thick / without.length;
+  without.forEach((i, k) => {
+    marks += bar(passed, passed + 10, top + k * part, part - (without.length > 1 ? 2 : 0), `class="${mutants[i].outcome}"`);
+    hits += bar(passed, passed + 10, top + k * part, part, `class="hit" role="button" data-i="${i}" tabindex="-1" aria-pressed="false" aria-label="Mutant ${i + 1}, ${mutants[i].outcome}, without a fork"`);
+  });
+  const list = (some) => some.map((i) => `m${i + 1}`).join(", ").replace(/, (?=[^,]*$)/, " and ");
+  const alike = list(without);
+  const need = without.length > 1 ? "need" : "needs";
+  if (tall) names += svgText(top - 6, passed + 9, without.length > 1 ? without.length : alike, "m", 'text-anchor="end"');
+  else if (length - passed > 100) names += svgText(passed + 18, top + 18, `${alike} ${need}`, "m") + svgText(passed + 18, top + 35, "no fork", "m");
+  else if (width >= 1200) names += svgText(width, 20, `${alike} ${need} no fork`, "m", 'text-anchor="end"');
+
+  // The preparation in words, as its blocks are narrow.
+  const low = across(0) + wide;
+  const { boot_ms, setup_ms, build_ms, capture_ms } = run.prepare;
+  const rows = [["boot", "Boot", boot_ms], ["fill", `Install and fill ${FILL[run.target][0]}`, setup_ms], ["build", `Build, with ${mutants.length - (forks.length - stops.length)} mutants in it`, build_ms], ["trunk", "Capture, and one unmutated fork", capture_ms + run.control]];
+  let frame = "";
+  if (!tall) rows.forEach(([kind, words, took], k) => {
+    const y = top + thick + 30 + k * 24;
+    frame += `<rect class="${kind}" x="0" y="${y - 11}" width="12" height="12"/>` + svgText(20, y, `${words}: ${short(took)}`);
+  });
+  const times = Math.round(((plan.end - plan.first) / (after - before)) ** -1 / (before / plan.first));
+  const total = (plan.end - plan.first) / 1000;
+  const step = total > 60 ? 10000 : total > 24 ? 5000 : total > 11 ? 2000 : 1000;
+  const tick = (x, words) => (tall ? svgText(0, Math.max(11, x + 5), words) : line([[x, low + 10], [x, low + 18]], 'class="tick"') + svgText(x, low + 34, words, "", x ? 'text-anchor="middle"' : ""));
+  frame += tick(0, "0 s");
+  for (let t = Math.ceil((plan.first + (tall ? 0 : step * 0.3)) / step) * step; t <= plan.end; t += step) frame += tick(at(t), `${t / 1000} s`);
+
+  const once = `Prepared once: ${seconds(plan.built)}`;
+  const count = `${stops.length} live forks`;
+  const apart = forks.filter((i) => mutants[i].how !== FORKED);
+  if (!tall) {
+    frame += svgText(0, 20, once, "title") + svgText(before, 20, width < 1000 ? `One run of the tests, ${count}: ${seconds(run.wall)}` : `The tests run once, and ${count} leave them half way: ${seconds(run.wall)}`, "title");
+    frame += line([[before, top + thick + 6], [before, low + 18]], 'class="tick" stroke-dasharray="2 4"') + svgText(before - 10, low + 34, `From here ${times}× as wide`, "", 'text-anchor="end"');
+  }
+  $("sum").textContent = `${once}. Then the tests run once, and ${count} leave them half way: ${seconds(run.wall)}. That part is drawn ${times}× as long.${` ${alike} never made a difference, so ${without.length > 1 ? "they" : "it"} needed no fork.`}${apart.length ? ` ${list(apart)} can't be switched on in one build, so ${apart.length > 1 ? "they each" : "it"} got a fork and a build of ${apart.length > 1 ? "their" : "its"} own.` : ""}`;
+  return { height: tall ? length + 2 : low + 40, marks, names, hits, frame, head: tall ? `M${top - 6} 0H${width}` : `M0 ${top - 6}V${low + 18}` };
 }
 
 function show(t) {
   now = Math.min(plan.end, Math.max(0, t));
   const x = place.at(now);
   $("done").setAttribute(place.tall ? "height" : "width", x);
+  $("head").style.opacity = now < plan.end ? 1 : 0;
   $("head").setAttribute("transform", place.tall ? `translate(0 ${x})` : `translate(${x} 0)`);
-  $("scrub").value = (now / plan.end) * 1000;
+  $("scrub").value = (x / place.length) * 1000;
   $("scrub").setAttribute("aria-valuetext", seconds(now));
   $("clock").textContent = seconds(now);
 
@@ -507,22 +640,23 @@ function show(t) {
 
   const done = run.mutants.filter((_, i) => plan.mutants[i].end <= now);
   const total = run.mutants.length;
+  const own = run.mutants.filter(({ how }) => how === "own build").length;
   const count = (outcome) => done.filter((one) => one.outcome === outcome).length;
   const found = [["killed", "killed"], ["survived", "survived"], ["timeout", "timed out"], ["unviable", "did not compile"]]
     .filter(([outcome]) => count(outcome)).map(([outcome, words]) => `${count(outcome)} ${words}`).join(", ");
   $("stage").textContent =
     now < plan.boot ? "Making a disk from rust:1-slim and booting one VM."
     : now < plan.filled ? FILL[run.target][1]
-    : now < plan.built ? "Compiling the project and its tests in that VM."
+    : now < plan.built ? `Compiling once, with ${total - own} mutants in it, each switched off.`
     : now < plan.captured ? "Capturing the VM while it runs, with its memory and its disk."
     : now < plan.first ? "One control fork without a change. Its tests have to pass."
-    : now < plan.end ? `${done.length} of ${total} mutants done${found && `: ${found}`}.`
+    : now < plan.end ? `The tests run once, unmutated. ${plural(plan.mutants.filter(({ steps }, i) => run.mutants[i].how !== ALIKE && steps[run.mutants[i].how === FORKED ? 1 : 0] <= now).length, "fork")} so far${found && `: ${found}`}.`
     : `All ${total} mutants done: ${found}. Nothing is left on the cluster.`;
 
   $("workers").innerHTML = Array.from({ length: run.j }, (_, worker) => {
     const i = plan.mutants.findIndex((one, i) => run.mutants[i].worker === worker && one.start <= now && now < one.end);
     if (i < 0) return "<li><i></i>idle</li>";
-    const step = STEPS[plan.mutants[i].steps.findLastIndex((start) => start <= now)];
+    const step = STEPS[run.mutants[i].how][plan.mutants[i].steps.findLastIndex((start) => start <= now)];
     return `<li><i class="${step}"></i><b>m${i + 1}</b> ${DOES[step]}</li>`;
   }).join("");
 }
@@ -540,7 +674,7 @@ function pick(i, focus) {
     $("one").innerHTML = "<h3>No mutant is done yet</h3><p>Each one shows up here when its fork is removed: the change, and which tests noticed it.</p>";
     return;
   }
-  const { at, column, from, to, outcome, worker, by, ms: [, fork, build, test, gone, total] } = run.mutants[i];
+  const { at, column, from, to, outcome, worker, by, how, ms: [, capture, fork, active, build, test, gone, total] } = run.mutants[i];
   const line = code[run.target][at];
   const swap = `<del>${escape(from)}</del>${to && `<ins>${escape(to)}</ins>`}`;
   const changed = escape(line.slice(0, column - 1).trimStart()) + swap + escape(line.slice(column - 1 + from.length));
@@ -552,13 +686,17 @@ function pick(i, focus) {
   }[outcome];
   $("one").innerHTML = `<h3>Mutant ${i + 1} <code>${at}</code> <span class="verdict ${outcome}">${{ timeout: "timed out", unviable: "did not compile" }[outcome] ?? outcome}</span></h3>
 <code class="code">${changed}</code>${says}
-<p>Worker ${worker + 1}: forked in ${short(fork)}, built in ${short(build)}${test === null ? "" : `, tested in ${short(test)}`}, removed in ${short(gone)}. ${seconds(total)} in all.</p>`;
+<p>${
+    how === "own build" ? `This change can't be switched, so it got a build of its own. Worker ${worker + 1}: forked in ${short(fork)}, built in ${short(build)}${test === null ? "" : `, tested in ${short(test)}`}, removed in ${short(gone)}. ${seconds(total)} in all.`
+    : how === FORKED ? `Worker ${worker + 1}: the test stood still here for ${short(capture)}. Its fork ran after ${short(fork)} and went on as this mutant after ${short(active)}, for ${short(test)}.`
+    : "It never made a difference to the running tests, so it needed no fork."
+  }</p>`;
 }
 
 function play(on) {
   if (on && now >= plan.end) {
     follow = true;
-    show(0);
+    show(plan.from);
   }
   playing = on;
   $("one").setAttribute("aria-live", on ? "off" : "polite");
@@ -579,12 +717,12 @@ function load() {
   const target = controls.target.value;
   for (const radio of controls.j) {
     radio.disabled = !runs.some((one) => one.target === target && one.j === Number(radio.value));
-    radio.parentElement.title = radio.disabled ? "PostgreSQL was not run at -j 8" : "";
+    radio.parentElement.title = radio.disabled ? "Not measured" : "";
   }
   if ([...controls.j].some((radio) => radio.checked && radio.disabled)) controls.j.value = "4";
   run = runs.find((one) => one.target === target && one.j === Number(controls.j.value));
   plan = schedule(run);
-  $("report").href = `reports/${run.target === "postgres-orders" ? "pg-" : ""}c${run.j}.html`;
+  $("report").href = `reports/${target.split("-")[1]}-j${run.j}.html`;
   draw();
   follow = true;
   picked = undefined;
@@ -593,15 +731,17 @@ function load() {
 
 controls.addEventListener("change", ({ target }) => {
   if (target.name === "speed") return;
+  // Seconds of tests are worth seeing as they were, minutes of builds are not.
+  if (target.name === "target") controls.speed.value = target.value === "postgres-orders" ? "10" : "1";
   load();
-  show(0);
+  show(plan.from);
   play(true);
 });
 controls.addEventListener("submit", (event) => event.preventDefault());
 $("play").addEventListener("click", () => play(!playing));
 $("scrub").addEventListener("input", ({ target }) => {
   play(false);
-  show((target.value / 1000) * plan.end);
+  show(place.time((target.value / 1000) * place.length));
   play(false);
 });
 $("chart").addEventListener("click", ({ target }) => {
@@ -631,7 +771,7 @@ new ResizeObserver(([{ contentRect: { width } }]) => {
 
 load();
 if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  show(0);
+  show(plan.from);
   play(true);
 } else play(false);
 

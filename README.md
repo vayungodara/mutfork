@@ -9,11 +9,11 @@ mutfork runs the tests once, in a VM together with their database. Where a chang
 - [What it found in crates.io](#on-the-job-queue-of-cratesio): a change that turns the retry backoff around, and that no test notices
 - [When a fork is worth it](#is-a-fork-worth-it), and when a plain copy of the database is faster
 
-[![The PostgreSQL run at -j 4 on one time axis: one VM is prepared in 63.3 s and captured while it runs, then 26 live forks go four at a time and take 60.2 s](docs/og.png)](https://mutfork.vercel.app/)
+[![A frame of the demo video: the running VM at the bottom, and above it eight forks of its one test, four of them still running and four already caught](docs/og.png)](https://mutfork.vercel.app/)
 
 ## How it works
 
-There are two engines that fork. `midtest` forks in the middle of a test. `legacy`, the default, forks before the build. It needs no guest service, and it is what `midtest` is checked against. A third one, `pg-template`, makes no forks and is there to compare with.
+There are two engines that fork. `midtest` forks in the middle of a test. `legacy`, the default, forks before the build. It needs no guest service, and it is what `midtest` is checked against. A third one, `pg-template`, makes no forks and is there to compare with. It needs an image with GNU's `timeout`, as the Rust and Debian ones are: the one in Ubuntu 26.04 does not end what the tests started.
 
 ### A fork in the middle of a test
 
@@ -123,7 +123,7 @@ One mutant of the ledger always runs into the timeout. `m12` turns `> 0` into `>
 + .lt(now - 1.minute().into_sql::<Interval>() / power(2, background_jobs::retries)),
 ```
 
-The code there is right. What is missing is a test that would notice if it broke.
+The code there is right. What is missing is a test that would notice if it broke. The run was made on a desktop and not on the server of the benchmark, and [its report](benchmarks/crates-io) is here too.
 
 ## How fast it is
 
@@ -363,7 +363,7 @@ The `if` of a match arm is mutated too. Types, patterns, attributes, code inside
 | `ops/`, `scripts/` | A cluster file to fill in, the live proof with one command, and the comparison of the engines |
 | `docs/` | The showcase page, with its demo and copies of the reports in `benchmarks/` |
 
-`cargo test --workspace` runs 101 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
+`cargo test --workspace` runs 102 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
 
 Seven more are ignored unless you ask for them, and the first lines of each file say how. `tests/postgres_orders.rs` and `tests/postgres_settlement.rs` do the same on a real PostgreSQL server, and CI runs them on every push. `tests/live_virtax.rs` asks a real cluster whether it does what mutfork relies on.
 

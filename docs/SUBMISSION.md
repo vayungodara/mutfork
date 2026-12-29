@@ -48,14 +48,18 @@ The PostgreSQL tests in the orders example are rough on purpose. Eight buyers ra
 
 **Repository:** https://github.com/vayungodara/mutfork
 
-**Live showcase:** https://mutfork.vercel.app/ (plays back the five real runs, with a switch between PostgreSQL and Redis)
+**Live showcase:** https://mutfork.vercel.app/ (plays back nine real runs, three for each example)
 
 **Live HTML reports at `-j 4`:** https://mutfork.vercel.app/reports/settlement-j4.html (settlement), https://mutfork.vercel.app/reports/orders-j4.html (PostgreSQL orders) and https://mutfork.vercel.app/reports/ledger-j4.html (Redis)
 
 **Video:** https://mutfork.vercel.app/#demo (the file itself is https://mutfork.vercel.app/mutfork-demo.mp4)
 
-## Demo video, 44 seconds
+## Demo video, 2 minutes 39 seconds
 
-The clip is `docs/mutfork-demo.mp4`: 44 seconds, 1080p, narrated, with captions on the showcase page. It shows the Redis runs. The PostgreSQL ones came after it. Its terminal text comes from `benchmarks/live-run-2.log`, its numbers from the JSON files, and its pages are the real `c4.html` and `c8.html`. The waits before the first mutant are shortened, and the mutant phase plays at 2.5× speed. Both are labelled on screen.
+The clip is `docs/mutfork-demo.mp4`, in 1080p with sound and captions. It starts with the change in crates.io that no test notices. Then it shows the settlement example being forked in the middle of a test, with the times of a real run slowed down. The threads, database sessions and transaction times on screen are what that run printed.
+
+The race between the three ways is from the Frankfurt runs too, just sped up. It says on screen by how much. The crates.io terminal is from a run on my own computer.
+
+The voice is Kokoro, a text to speech model that ran on my computer. The music is "Cinematic 10" from kaino.dev (CC0) and the sound effects are from Pixabay.
 
 The narration is in [`voiceover-script.txt`](voiceover-script.txt). [`voiceover-timing.md`](voiceover-timing.md) has the time of each sentence and what is on screen then.
