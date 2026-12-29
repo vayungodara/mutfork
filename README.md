@@ -6,6 +6,8 @@ Mutation testing changes your code in small ways and checks that your tests noti
 
 With `--engine midtest` it forks later: in the middle of a running test, at the instant the test first reaches the changed code. The fork goes on from there as the mutant, with the same threads, the same connections and the same open database transactions. See [Two engines](#two-engines).
 
+**A plain copy of the database is faster for a small, quick suite.** With 12 mutants of the PostgreSQL settlement example it took 2.8 s, and forking in the middle of a test 18.2 s. Forking wins when the tests take long to reach the changed code: with a sleep of 30 s before them it took 48.0 s, and the copies 92.9 s. It is also for what no such copy holds, such as an open transaction. [How that was measured](#is-a-fork-worth-it).
+
 - [Showcase page](https://mutfork.vercel.app/), which plays back all five live runs second by second, with a narrated 44-second demo
 - HTML reports of the `-j 4` runs: [PostgreSQL](https://mutfork.vercel.app/reports/pg-c4.html) and [Redis](https://mutfork.vercel.app/reports/c4.html)
 - [Repository](https://github.com/vayungodara/mutfork)
@@ -14,7 +16,7 @@ With `--engine midtest` it forks later: in the middle of a running test, at the 
 
 ## Live results
 
-These are the runs of the default engine on the host that the showcase page plays back. For the engines side by side, see [Two engines](#two-engines).
+These are the runs of the default engine that the showcase page plays back, on a server in Frankfurt. **They were made on 26 and 27 December 2026 with the code of then**, which drove Virtax 0.1.21 through its `vx` command. mutfork has used the Rust SDK since 29 December. For the engines side by side, see [Is a fork worth it?](#is-a-fork-worth-it)
 
 Two targets, each with a real database that the tests change:
 
@@ -151,7 +153,7 @@ Not for a small suite on one PostgreSQL database: copying the database is faster
 - `midtest` took about a third of `legacy`'s time at every setting. It builds once and not once for each mutant.
 - `pg-template` was 3.5 to 10 times as fast as `midtest`. These tests take less than a second, and copying their database took 87 ms at `-j 4`.
 - With the sleep, `midtest` was 1.9 times as fast as `pg-template`. It waits those 30 s once, and the others wait them for every mutant. By these two measurements both would take the same with a start of about 8 s, which was not tried.
-- A fork at `-j 4` ran after 1.4 s with `midtest` (p95 2.2 s, max 2.3 s) and after 149 ms with `legacy` (p95 258 ms, max 344 ms). The first answer from the database in it took 4.4 s and 4.0 s, because four VMs share those 6 processors. Capturing the VM took 239 ms (p95 751 ms, max 1.6 s).
+- A fork at `-j 4` ran after 1.4 s with `midtest` (p95 2.2 s, max 2.3 s) and after 149 ms with `legacy` (p95 258 ms, max 344 ms). The first answer from the database in it took 4.4 s and 4.0 s. At `-j 1` that was 1.8 s and 1.2 s, so most of it is probably the VMs waiting for those 6 processors. Capturing the VM took 239 ms (p95 751 ms, max 1.6 s).
 
 Every run that ended had the same verdicts, 11 killed and 1 survived, and no run left anything on the cluster. Two of the 60 runs without the sleep did not end: `pg-template` at `-j 8` found no memory for its 4 GiB VM. That setting ran five times more afterwards, by itself, and 1.8 s is from those. The three that had ended took 2.7 s.
 
@@ -233,14 +235,16 @@ Only things tagged `mutfork` whose name starts with `mutfork-` are touched.
 ops/live.sh path/to/cluster.toml
 ```
 
-Run it where the cluster was installed from. It takes a one-server cluster to release 0.1.25, installs the guest service, and then runs the live tests, every engine on all three examples, and the benchmark with 5 runs of each setting. The first lines of [`ops/live.sh`](ops/live.sh) say what it needs and what it changes. `QUICK=1` leaves the benchmark out.
+Run it where the cluster was installed from. It takes a one-server cluster to release 0.1.25, installs the guest service, and then runs the live tests, every engine on all three examples, and the benchmark with 5 runs of each setting, also with tests that start slowly. The first lines of [`ops/live.sh`](ops/live.sh) say what it needs and what it changes. `QUICK=1` leaves the benchmark out.
 
 ### Reproduce the numbers
 
-The engines side by side, 160 runs in all:
+The engines side by side, 160 runs in all, and then the one with the sleep:
 
 ```bash
 scripts/bench_compare.sh reports/bench --api-key-file ~/.config/virtax/api-key
+EXAMPLES=postgres-settlement scripts/bench_compare.sh reports/slow-start --at 4 \
+  --api-key-file ~/.config/virtax/api-key --test 'sleep 30 && cargo test --offline' --timeout 120
 ```
 
 The table under [Live results](#live-results):
@@ -364,7 +368,7 @@ The `if` of a match arm is mutated too. Types, patterns, attributes, code inside
 | `ops/`, `scripts/` | A cluster file to fill in, the live proof with one command, and the comparison of the engines |
 | `docs/` | The showcase page, with its demo and copies of the reports in `benchmarks/` |
 
-`cargo test --workspace` runs 99 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
+`cargo test --workspace` runs 101 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
 
 Seven more are ignored unless you ask for them, and the first lines of each file say how. `tests/postgres_orders.rs` and `tests/postgres_settlement.rs` do the same on a real PostgreSQL server, and CI runs them on every push. `tests/live_virtax.rs` asks a real cluster whether it does what mutfork relies on.
 
