@@ -58,17 +58,17 @@ trap ended EXIT
 trap 'exit 130' INT TERM
 
 say "Send the source to the host, build it there and offer the guest service's image"
-# Only what is needed, and of a checkout only what git knows: there may be more in it,
-# such as keys and other cluster files.
+# Only what is needed, and of a checkout only what git has: there may be more in it,
+# such as keys and other cluster files, or links to them where a directory was.
 source=$work/source.tar
 paths="Cargo.toml Cargo.lock rust-toolchain.toml src guest tests examples scripts ops/live.sh ops/cluster.toml"
 # $paths is many words.
-pack() { tar -C "$root" --exclude=target --exclude=.git --exclude='.env*' --exclude=.virtax-state -cf "$source" "$@"; }
 if [ -e "$root/.git" ]; then
-    git -C "$root" ls-files -z -- $paths >"$work/files"
-    pack --no-recursion --null -T "$work/files"
+    # The work tree as a commit that no branch has, if it differs from the last one.
+    changed=$(git -C "$root" stash create)
+    git -C "$root" archive -o "$source" "${changed:-HEAD}" -- $paths ':(exclude,glob)**/.env*'
 else
-    pack $paths
+    tar -C "$root" --exclude=target --exclude='.env*' --exclude=.virtax-state -cf "$source" $paths
 fi
 echo "commit $(git -C "$root" describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)," \
     "sources $(cksum <"$source" | cut -d " " -f 1), run $id"
@@ -79,6 +79,11 @@ to_undo=1
 # Does what each line of `undo` says. One that fails stays there, for another time.
 ssh "$host" 'cat >mutfork-live/undo.sh' <<'HOST'
 cd ~/mutfork-live || exit 1
+# The tests do this themselves at their end.
+if [ $# = 0 ] && [ -e started ] && read -r _ pid <started && grep -qs run.sh "/proc/$pid/cmdline"; then
+    echo "the tests still run, as process $pid: all is undone when they end" >&2
+    exit 1
+fi
 touch undo
 while IFS= read -r line; do
     sh -c "$line" </dev/null >&2 || printf '%s\n' "$line"
@@ -113,9 +118,9 @@ tar -xzf crane.tar.gz crane
 mkdir -p registry
 # Each line takes back one change, and is written before the change is made. It looks for
 # it first: the exit codes in the middle say that it is not there, any other but 0 that
-# nobody knows.
-undoing() { echo "sudo -n true || exit 1; $1; case \$? in 0) $3 ;; $2) ;; *) exit 1 ;; esac" >>undo; }
-undoing "systemctl is-active --quiet $registry" "3|4" "sudo -n systemctl stop $registry"
+# nobody knows. All in one sudo, whose own failure would pass for such a code.
+undoing() { echo "sudo -n sh -c '$1; case \$? in 0) $3 ;; $2) ;; *) exit 1 ;; esac'" >>undo; }
+undoing "systemctl is-active --quiet $registry" "3|4" "systemctl stop $registry"
 sudo systemd-run --quiet --collect --unit "$registry" --uid "$(id -u)" \
     "$PWD/crane" registry serve --address "$at:5017" --disk "$PWD/registry"
 sleep 1
@@ -126,7 +131,7 @@ systemctl is-active --quiet "$registry" || { echo "no registry can run on $at:50
 if sudo iptables -w -n -L DOCKER-USER >/dev/null 2>&1; then
     allow() {
         if sudo iptables -w -C DOCKER-USER "$@" 2>/dev/null; then return; fi
-        undoing "sudo -n iptables -w -C DOCKER-USER $* 2>/dev/null" 1 "sudo -n iptables -w -D DOCKER-USER $*"
+        undoing "iptables -w -C DOCKER-USER $* 2>/dev/null" 1 "iptables -w -D DOCKER-USER $*"
         sudo iptables -w -I DOCKER-USER "$@"
     }
     allow -s 10.64.0.0/10 -j ACCEPT
@@ -173,7 +178,7 @@ say "Test it on the host"
 ssh "$host" 'cat >mutfork-live/run.sh' <<'HOST'
 # Outlives the tests, even those that hang and are killed after a day.
 cd ~/mutfork-live
-trap 'sh undo.sh' EXIT
+trap 'sh undo.sh at-the-end' EXIT
 # Not ignored, which the tests would take over.
 trap : HUP INT TERM
 mkdir results
