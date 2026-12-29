@@ -125,7 +125,7 @@ This is the default engine, `legacy`. The drawing shows the Redis ledger. `postg
    killed or survived
 ```
 
-1. Every mutant is compiled in behind a switch. One that cannot be, or does not compile with the others, is left out and gets a fork and a build of its own as with `legacy`. An example is `a || b || c` with the last `||` changed: that is `a || (b && c)`, and no switch at one operator makes it so. Another is `x > 0` in a project that denies warnings: the compiler may refuse `x >= 0` there, so it has to see it.
+1. Every mutant is compiled in behind a switch. One that cannot be, or does not compile with the others, is left out and gets a fork and a build of its own as with `legacy`. An example is `a || b || c` with the last `||` changed: that is `a || (b && c)`, and no switch at one operator makes it so.
 2. At a comparison of plain values, such as numbers and strings, the test works out both results. While they are the same, the mutant makes no difference and the test goes on. A mutant that never makes a difference has survived, and no fork was needed to know it.
 3. When they first differ, or at any other mutant, the test stands still, the VM is captured, and the test goes on unmutated. The capture is this mutant's own point.
 4. In the fork, mutfork's [guest service](guest/README.md) answers Virtax's `after-start-from-point` hook by switching the mutant on. mutfork takes no verdict from a fork until the agent in it has said that it is a fork, which machine it is, and that this mutant is on.
@@ -256,7 +256,7 @@ jq '[.mutants[] | select(.killed_by | index("state_bleed_canary"))] | length' re
 | killed | The tests failed | noticed |
 | timeout | The tests did not end in time | noticed |
 | survived | The tests passed: nothing checks this code | not noticed |
-| unviable | The mutant does not compile | left out |
+| unviable | The mutant does not compile. In the VMs a lint is never more than a warning, so `deny(warnings)` alone makes no mutant unviable | left out |
 | error | The cluster failed, not the tests | left out |
 
 The score is noticed ÷ (noticed + survived). For the ledger that is 11 of 14, and for the shop 23 of 26. The three survivors of each are gaps left in the tests on purpose:
@@ -343,7 +343,7 @@ The `if` of a match arm is mutated too. Types, patterns, attributes, code inside
 | `ops/`, `scripts/` | A cluster file to fill in, the live proof with one command, and the comparison of the engines |
 | `docs/` | The showcase page, with its demo and copies of the reports in `benchmarks/` |
 
-`cargo test --workspace` runs 97 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
+`cargo test --workspace` runs 98 tests and needs no cluster and no database. Whole runs use a cluster in memory, or one whose "forks" are real processes with the real agent (`tests/replay`). `tests/stateful_ledger.rs` builds and tests every mutant of the ledger with both engines, each against its own copy of the filled database, which `tests/fake_redis` serves.
 
 Seven more are ignored unless you ask for them, and the first lines of each file say how. `tests/postgres_orders.rs` and `tests/postgres_settlement.rs` do the same on a real PostgreSQL server, and CI runs them on every push. `tests/live_virtax.rs` asks a real cluster whether it does what mutfork relies on.
 
