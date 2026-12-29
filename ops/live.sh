@@ -45,24 +45,45 @@ release=$(value version "$root/ops/cluster.toml")
 [ -n "${FRESH:-}" ] || [ -d "$home/.virtax-state" ] ||
     fail "there is no .virtax-state beside $cluster: run this where the cluster was installed from"
 work=$(mktemp -d)
+id=$(date +%s)-$$
 # Until the tests run, which do it themselves at their end, even without this computer.
-undo='if [ -e mutfork-live/undo.sh ]; then sh mutfork-live/undo.sh; rm mutfork-live/undo.sh; fi'
-handed_over=
+to_undo=
 ended() {
-    [ -n "$handed_over" ] || ssh "$host" "$undo" || echo "$host: run mutfork-live/undo.sh there" >&2
+    [ -z "$to_undo" ] || ssh "$host" 'sh mutfork-live/undo.sh' ||
+        echo "$host is not as it was: run \`sh mutfork-live/undo.sh\` there" >&2
     rm -rf "$work"
 }
 trap ended EXIT
 trap 'exit 130' INT TERM
 
 say "Send the source to the host, build it there and offer the guest service's image"
-# Only what is needed: a checkout may have more in it, such as other cluster files.
+# Only what is needed, and of a checkout only what git knows: there may be more in it,
+# such as keys and other cluster files.
 source=$work/source.tar
-tar -C "$root" --exclude=target -cf "$source" Cargo.toml Cargo.lock rust-toolchain.toml \
-    src guest tests examples scripts ops/live.sh ops/cluster.toml
+paths="Cargo.toml Cargo.lock rust-toolchain.toml src guest tests examples scripts ops/live.sh ops/cluster.toml"
+# $paths is many words.
+if [ -e "$root/.git" ]; then
+    (cd "$root" && git ls-files -z -- $paths | tar --null -T - -cf "$source")
+else
+    tar -C "$root" --exclude=target -cf "$source" $paths
+fi
 echo "commit $(git -C "$root" describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)," \
-    "sources $(cksum <"$source" | cut -d " " -f 1)"
-ssh "$host" "$undo; rm -rf mutfork-live/src && mkdir -p mutfork-live/src && tar -x -C mutfork-live/src" <"$source"
+    "sources $(cksum <"$source" | cut -d " " -f 1), run $id"
+# Does what each line of `undo` says. One that fails stays there, for another time.
+ssh "$host" 'mkdir -p mutfork-live && cat >mutfork-live/undo.sh' <<'HOST'
+cd ~/mutfork-live && [ -s undo ] || exit 0
+while IFS= read -r line; do
+    sh -c "$line" </dev/null >&2 || printf '%s\n' "$line"
+done <undo >undo.left
+mv undo.left undo
+[ ! -s undo ]
+HOST
+ssh "$host" '! kill -0 "$(cat mutfork-live/pid 2>/dev/null)" 2>/dev/null' ||
+    fail "an earlier run of this goes on at $host, or it does not answer: see mutfork-live/run.log there"
+to_undo=1
+# -m: with the time they arrive, or cargo could take an older build there for theirs.
+ssh "$host" 'sh mutfork-live/undo.sh && rm -rf mutfork-live/src && mkdir mutfork-live/src &&
+    tar -x -m -C mutfork-live/src' <"$source"
 ssh "$host" sh -s -- "$at" >"$work/service.toml" <<'HOST'
 set -eu
 exec 3>&1 >&2
@@ -86,19 +107,19 @@ if ! echo "$sum  crane.tar.gz" | sha256sum -c --quiet 2>/dev/null; then
 fi
 tar -xzf crane.tar.gz crane
 mkdir -p registry
-# Each line takes back one change, and is there before the change is.
-undoing() { echo "$* || true" >>undo.sh; }
-undoing sudo systemctl stop mutfork-registry
+# Each line takes back one change if it is there, and is written before the change is made.
+undoing() { echo "sudo -n true && { ! $1 || $2; }" >>undo; }
+undoing "systemctl is-active --quiet mutfork-registry" "sudo systemctl stop mutfork-registry"
 sudo systemd-run --quiet --collect --unit mutfork-registry --uid "$(id -u)" \
     "$PWD/crane" registry serve --address "$at:5017" --disk "$PWD/registry"
 
 # Docker's firewall drops what the machines send to the internet, which they
 # install packages from.
-if sudo iptables -n -L DOCKER-USER >/dev/null 2>&1; then
+if sudo iptables -w -n -L DOCKER-USER >/dev/null 2>&1; then
     allow() {
-        if sudo iptables -C DOCKER-USER "$@" 2>/dev/null; then return; fi
-        undoing sudo iptables -D DOCKER-USER "$@"
-        sudo iptables -I DOCKER-USER "$@"
+        if sudo iptables -w -C DOCKER-USER "$@" 2>/dev/null; then return; fi
+        undoing "sudo iptables -w -C DOCKER-USER $* 2>/dev/null" "sudo iptables -w -D DOCKER-USER $*"
+        sudo iptables -w -I DOCKER-USER "$@"
     }
     allow -s 10.64.0.0/10 -j ACCEPT
     allow -d 10.64.0.0/10 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
@@ -140,14 +161,18 @@ if ! ssh "$host" 'test -s ~/.config/virtax/api-key'; then
         <"$home/.virtax-state/api-key"
 fi
 
-say "Test it on the host. This goes on there if the connection breaks: ~/mutfork-live/run.log"
+say "Test it on the host"
 ssh "$host" 'cat >mutfork-live/run.sh' <<'HOST'
-trap 'sh ~/mutfork-live/undo.sh; rm -f ~/mutfork-live/undo.sh' EXIT
-cd ~/mutfork-live/src
+cd ~/mutfork-live
+trap 'sh ~/mutfork-live/undo.sh; rm ~/mutfork-live/pid' EXIT
+trap 'exit 143' INT TERM
 PATH=$HOME/.cargo/bin:$PATH
-export CARGO_TARGET_DIR="$HOME/mutfork-live/target" VIRTAX_API="$1"
-quick=$2 bench=$3 note=$4 key=$HOME/.config/virtax/api-key out=$HOME/mutfork-live/results
-rm -rf "$out"
+export CARGO_TARGET_DIR="$HOME/mutfork-live/target" VIRTAX_API="$2"
+id=$1 quick=$3 bench=$4 note=$5 key=$HOME/.config/virtax/api-key out=$HOME/mutfork-live/results
+mkdir "$out"
+echo $$ >pid
+echo "$id" >started
+cd src
 status=0
 VIRTAX_API_KEY=$(cat "$key") cargo test --release --locked --test live_virtax -- --ignored || status=1
 # $bench is many words.
@@ -158,14 +183,28 @@ compare() {
 }
 compare parity --at 4 --trials 1
 [ -n "$quick" ] || compare bench
-echo $status >"$out/status"
+echo "$id $status" >"$out/status"
 HOST
 quoted() { printf "'%s' " "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
-arguments="$(quoted "$at")$(quoted "${QUICK:-}")$(quoted "${BENCH:-}")$(quoted "${NOTE:-}")"
-handed_over=1
-ssh "$host" "cd mutfork-live && { nohup sh run.sh $arguments >run.log 2>&1 </dev/null & tail -n +1 -f --pid=\$! run.log; }"
+arguments="$(quoted "$id")$(quoted "$at")$(quoted "${QUICK:-}")$(quoted "${BENCH:-}")$(quoted "${NOTE:-}")"
+# A run that hangs ends after a day, and then undoes what is undone at its end.
+pid=$(ssh "$host" "cd mutfork-live && rm -rf results started && {
+        nohup timeout -k 10m 24h sh run.sh $arguments >run.log 2>&1 </dev/null &
+    } && for second in 1 2 3 4 5 6 7 8 9 10; do
+        [ \"\$(cat started 2>/dev/null)\" != $id ] || exec cat pid
+        sleep 1
+    done; cat run.log >&2; exit 1") || fail "the tests did not start on the host"
+to_undo=
+echo "It goes on there if the connection breaks: ~/mutfork-live/run.log, and the reports in results/"
+ssh "$host" "tail -n +1 -f --pid=$pid mutfork-live/run.log" ||
+    fail "the connection to $host broke; the tests go on there"
 
+ssh "$host" 'cd mutfork-live && cp run.log results/ && tar -c -C results .' >"$work/results.tar" ||
+    fail "cannot fetch the reports: they are in mutfork-live/results on $host"
 mkdir -p "$results"
-ssh "$host" 'cp mutfork-live/run.log mutfork-live/results/ && tar -c -C mutfork-live/results .' | tar -x -C "$results"
+tar -x -C "$results" -f "$work/results.tar"
 say "The reports are in $results"
-[ "$(cat "$results/status")" = 0 ] || fail "something failed or was not clean: see $results/run.log"
+ssh "$host" '[ ! -s mutfork-live/undo ]' ||
+    fail "$host is not as it was: run \`sh mutfork-live/undo.sh\` there"
+[ "$(cat "$results/status" 2>/dev/null)" = "$id 0" ] ||
+    fail "something failed or was not clean: see $results/run.log"

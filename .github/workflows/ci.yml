@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Label of the KVM runner for the live job
+        description: Label of a KVM runner that is thrown away after the live job
         default: ubuntu-26.04
 
 permissions:
@@ -57,7 +57,8 @@ jobs:
   # A one-server Virtax cluster on the runner itself, and mutfork on it with real VM
   # forks: the contract tests, and the parity of all engines on every example. By hand
   # only, because it needs a runner with KVM. GitHub's own Linux runners have it but do
-  # not promise it; a self-hosted one is chosen by its label.
+  # not promise it. A self-hosted one is chosen by its label, and has to be one that is
+  # thrown away: it keeps the cluster, and lets itself in by ssh from then on.
   live:
     name: live on Virtax (KVM)
     if: github.event_name == 'workflow_dispatch'
