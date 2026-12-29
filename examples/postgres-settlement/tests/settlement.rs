@@ -1,5 +1,5 @@
-//! Three desks settle at once, each in a transaction that is open from before
-//! the first line of code that mutfork changes until after the last.
+//! Three desks settle at once, each in a transaction. All three are open from
+//! before the first line of code that mutfork changes until after the last.
 //!
 //! By hand, fill the database again before each run: `sh setup.sh && cargo test`.
 
@@ -47,10 +47,11 @@ fn three_desks_settle_at_once_and_every_cent_is_accounted_for() {
     let turn = Mutex::new(0);
     let claimed = Barrier::new(DESKS as usize + 1);
     let settle = Barrier::new(DESKS as usize + 1);
+    let done = Barrier::new(DESKS as usize);
     let settled = thread::scope(|scope| {
         let desks: Vec<_> = (1..=DESKS)
             .map(|desk| {
-                let (turn, claimed, settle) = (&turn, &claimed, &settle);
+                let (turn, claimed, settle, done) = (&turn, &claimed, &settle, &done);
                 scope.spawn(move || {
                     let mut batch = Batch::open(connect(), desk).unwrap();
                     // Whichever desk comes first takes the first payouts.
@@ -60,7 +61,10 @@ fn three_desks_settle_at_once_and_every_cent_is_accounted_for() {
                     drop(turn);
                     claimed.wait();
                     settle.wait();
-                    let settled = batch.settle().unwrap();
+                    let settled = batch.settle();
+                    // Nobody commits before all are done, or have failed.
+                    done.wait();
+                    let settled = settled.unwrap();
                     batch.commit().unwrap();
                     settled
                 })

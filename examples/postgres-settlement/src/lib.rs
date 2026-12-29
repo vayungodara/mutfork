@@ -62,8 +62,8 @@ impl Batch {
     }
 
     /// Pays what was claimed, or holds it back. Sellers are locked one after
-    /// another, in the same sequence by every desk, so that desks wait for each
-    /// other and never in a circle.
+    /// another, in the same sequence by every desk, so that desks with the same
+    /// sellers wait for each other, and never in a circle.
     pub fn settle(&mut self) -> io::Result<Settled> {
         let mut settled = Settled::default();
         let claimed = "SELECT id, seller_id, amount_cents FROM claimed ORDER BY seller_id, id";

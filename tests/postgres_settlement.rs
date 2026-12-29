@@ -13,6 +13,7 @@ use std::fs;
 use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use cargo_vm::{checkout, exec, scratch, shown};
 use mutfork::mock::MockVirtax;
@@ -60,8 +61,14 @@ impl DatabaseCopy {
 
 impl Drop for DatabaseCopy {
     fn drop(&mut self) {
-        let sql = format!("DROP DATABASE {} WITH (FORCE)", self.name);
-        connect("postgres").query(&sql, &[]).expect("it goes");
+        // The first way fails while autovacuum is in it, which the second one ends.
+        let dropped = [" WITH (FORCE)", ""].iter().any(|how| {
+            let sql = format!("DROP DATABASE {}{how}", self.name);
+            connect("postgres").query(&sql, &[]).is_ok()
+        });
+        if !dropped {
+            eprintln!("the database {} is still there", self.name);
+        }
     }
 }
 
@@ -117,9 +124,23 @@ fn both_engines_come_to_the_same_verdicts() {
             kept: Box::new(copy),
         }
     });
+    // A desk has this lock for as long as its transaction is open.
+    let open = Arc::new(Mutex::new(Vec::new()));
+    let vx = vx.with_captures({
+        let open = Arc::clone(&open);
+        move |database| {
+            let name = database.address.rsplit('/').next().expect("it has a name");
+            let desks = "SELECT count(*) FROM pg_locks JOIN pg_database ON oid = database
+                         WHERE datname = current_database() AND locktype = 'advisory' AND granted";
+            let desks = connect(name).int(desks, &[]).expect("it counts");
+            open.lock().expect("lock poisoned").push(desks);
+        }
+    });
     let report = run(&vx, Engine::MidTest);
     assert_as_meant(&report);
     assert_eq!(report.decided(How::Forked), 11, "{report}");
+    // What the README says: each of them is forked with three transactions open.
+    assert_eq!(*open.lock().expect("lock poisoned"), [3; 11]);
     drop(vx);
     fs::remove_dir_all(root).expect("the builds are removed");
 }

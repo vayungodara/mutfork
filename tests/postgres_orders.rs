@@ -47,7 +47,8 @@ impl DatabaseCopy {
         static COPIES: AtomicUsize = AtomicUsize::new(0);
         let copy = COPIES.fetch_add(1, Ordering::Relaxed);
         let name = format!("fork_{}_{copy}", process::id());
-        admin(&format!("CREATE DATABASE {name} TEMPLATE orders"));
+        let copy = format!("CREATE DATABASE {name} TEMPLATE orders");
+        admin(&copy).expect("nobody uses the original");
         Self { name }
     }
 
@@ -58,14 +59,20 @@ impl DatabaseCopy {
 
 impl Drop for DatabaseCopy {
     fn drop(&mut self) {
-        admin(&format!("DROP DATABASE {} WITH (FORCE)", self.name));
+        // The first way fails while autovacuum is in it, which the second one ends.
+        let dropped = [" WITH (FORCE)", ""]
+            .iter()
+            .any(|how| admin(&format!("DROP DATABASE {}{how}", self.name)).is_ok());
+        if !dropped {
+            eprintln!("the database {} is still there", self.name);
+        }
     }
 }
 
-fn admin(sql: &str) {
+fn admin(sql: &str) -> std::io::Result<()> {
     let pg = Pg::connect(&format!("{SERVER}/postgres"), "shop");
     let mut pg = pg.expect("PostgreSQL runs: see examples/postgres-orders/setup.sh");
-    pg.query(sql, &[]).expect("PostgreSQL does it");
+    pg.query(sql, &[]).map(drop)
 }
 
 /// The example alone in a directory, as it is in a VM.
@@ -167,7 +174,17 @@ fn forks_in_mid_test_come_to_the_same_verdicts() {
     let root = scratch("orders-midtest");
     let report = run(&cluster_with_agent(&root), Engine::MidTest);
     assert_as_meant(&report);
-    assert_eq!(report.decided(How::Rebuilt), 0, "{report}");
+    // `a || b || c || d` is regrouped by two of its mutants: `a || (b && c) || d` is not
+    // what the build with a switch for each operator could be.
+    let rebuilt = report.tested.iter().filter(|one| one.how == How::Rebuilt);
+    let rebuilt: Vec<String> = rebuilt.map(|one| one.mutant.to_string()).collect();
+    assert_eq!(
+        rebuilt,
+        [
+            "src/lib.rs:180:40 replace `||` with `&&`",
+            "src/lib.rs:180:57 replace `||` with `&&`",
+        ]
+    );
     fs::remove_dir_all(root).expect("the builds are removed");
 }
 
