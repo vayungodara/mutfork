@@ -6,25 +6,33 @@
 //! [`project::mutants`](crate::project::mutants) found, counted from 1.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem::{self, Discriminant, discriminant};
+use std::num::NonZero;
 use std::ops::{Range, RangeInclusive};
 use std::path::Path;
+use std::thread;
 
 use anyhow::{Context, Result};
+use proc_macro2::Span;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    BinOp, Block, Expr, ExprBinary, ExprConst, ExprLit, ExprRepeat, ExprUnary, GenericArgument,
-    ImplItemConst, ImplItemFn, ItemConst, ItemFn, ItemStatic, Lit, Signature, TraitItemConst,
-    TraitItemFn, TypeArray, UnOp, Variant,
+    Arm, BinOp, Block, Expr, ExprBinary, ExprConst, ExprIndex, ExprLit, ExprRepeat, ExprUnary,
+    GenericArgument, ImplItemConst, ImplItemFn, ItemConst, ItemFn, ItemStatic, Lit, Signature,
+    Stmt, TraitItemConst, TraitItemFn, TypeArray, UnOp, Variant,
 };
 
 use crate::mutate::{self, Mutant};
 use crate::project;
+use crate::runner::in_parallel;
 
 const RUNTIME: &str = include_str!("runtime.rs");
 /// Where the runtime goes in the project. No file is made beside the project's
 /// own, where cargo might take it for a program.
 const RUNTIME_FILE: &str = ".mutfork/runtime.rs";
+
+/// The mutants of one file with their numbers, by the byte that each starts at.
+type Places<'a> = BTreeMap<usize, (usize, &'a Mutant)>;
 
 /// A project whose mutants are in one build.
 #[derive(Debug)]
@@ -62,11 +70,12 @@ impl Schemata {
     ///
     /// Fails when a file cannot be read or parsed.
     pub fn new(root: &Path, files: &[String], mutants: &[Mutant]) -> Result<Self> {
-        let mut by_file: BTreeMap<&str, BTreeMap<usize, usize>> = BTreeMap::new();
+        let mut by_file: BTreeMap<&str, Places> = BTreeMap::new();
         for (index, mutant) in mutants.iter().enumerate() {
             let places = by_file.entry(&mutant.file).or_default();
-            places.insert(mutant.offset(), index + 1);
+            places.insert(mutant.offset(), (index + 1, mutant));
         }
+        let lints = lints(root, files)?;
         let mut sources = BTreeMap::new();
         for file in files {
             let places = by_file.remove(file.as_str());
@@ -78,7 +87,7 @@ impl Schemata {
                 continue;
             };
             let sites = match places {
-                Some(places) => sites(file, &text, places)?,
+                Some(places) => sites(file, &text, places, lints)?,
                 None => Vec::new(),
             };
             let source = Source {
@@ -114,9 +123,10 @@ impl Schemata {
         let socket = mutfork_guest::HOOK_SOCKET;
         let runtime = format!(
             "{RUNTIME}\nconst COUNT: usize = {};\nconst SOCKET: &str = {socket:?};\n\
-             const UNANSWERED: &str = {:?};\n",
+             const UNANSWERED: &str = {:?};\nconst UNANSWERED_SAID: &str = {:?};\n",
             self.count,
-            mutfork_guest::UNANSWERED
+            mutfork_guest::UNANSWERED,
+            mutfork_guest::UNANSWERED_SAID
         );
         let switched = self.sources.iter().map(|(file, source)| {
             let mut text = switched(&source.text, &source.sites);
@@ -271,36 +281,171 @@ fn switched(text: &str, sites: &[Site]) -> String {
     switched
 }
 
-fn sites(file: &str, text: &str, places: BTreeMap<usize, usize>) -> Result<Vec<Site>> {
+fn sites(file: &str, text: &str, mut places: Places, lints: Lints) -> Result<Vec<Site>> {
     let parsed = syn::parse_file(text).with_context(|| format!("cannot parse {file}"))?;
+    // shortcut: the file is read twice more for each of its mutants, which only shows
+    // with thousands of them in one file.
+    let mutants: Vec<&Mutant> = places.values().map(|(_, mutant)| *mutant).collect();
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    // Off this thread, which would keep all the texts for the sake of their spans.
+    let kept = in_parallel(workers, mutants.len(), |index| {
+        Ok(is_switch(mutants[index]))
+    })?;
+    let mut kept = kept.into_iter();
+    places.retain(|_, _| kept.next().unwrap_or_default());
     let mut finder = Finder {
         places,
+        lints,
+        standing_alone: BTreeSet::new(),
         sites: Vec::new(),
     };
     finder.visit_file(&parsed);
     Ok(finder.sites)
 }
 
+/// Whether the change leaves all other expressions what they were, as a switch does.
+/// `a && b && c` with `||` first is `a || (b && c)`, `x as u32 <= y` with `<` compares
+/// nothing, and `a**b` with `/` starts a comment.
+fn is_switch(mutant: &Mutant) -> bool {
+    let text = mutant.mutated();
+    let at = mutant.offset();
+    // One token to the compiler, though not to syn.
+    let starts_arrow = |at: &usize| text.as_bytes()[*at..].starts_with(b"<-");
+    if [at.saturating_sub(1), at].iter().any(starts_arrow) {
+        return false;
+    }
+    let (old, new) = (mutant.original.len(), mutant.replacement.len());
+    let moved = |place: usize| if place > at { place + new - old } else { place };
+    let switched = Shape::of(mutant.source(), Some(at));
+    let (Ok(switched), Ok(mutated)) = (switched, Shape::of(&text, None)) else {
+        return false;
+    };
+    let switched = switched.found.into_iter();
+    switched
+        .map(|(kind, start, end)| (kind, moved(start), moved(end)))
+        .eq(mutated.found)
+}
+
+/// Every expression of a file: its kind, and where it starts and ends. Of `a && b && c`
+/// only the whole is one: it asks the same in whichever order it is put together.
+#[derive(Default)]
+struct Shape {
+    found: Vec<(Discriminant<Expr>, usize, usize)>,
+    /// Where an operator is taken for what its mutant has there.
+    changed: Option<usize>,
+    /// The operator that the next expression is an operand of, if that is `&&` or `||`.
+    within: Option<Logic>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Logic {
+    And,
+    Or,
+}
+
+impl Shape {
+    fn of(text: &str, changed: Option<usize>) -> syn::Result<Self> {
+        let mut shape = Self {
+            changed,
+            ..Self::default()
+        };
+        shape.visit_file(&syn::parse_file(text)?);
+        Ok(shape)
+    }
+}
+
+impl<'ast> Visit<'ast> for Shape {
+    fn visit_expr(&mut self, node: &'ast Expr) {
+        let is_changed = |op: Span| self.changed == Some(op.byte_range().start);
+        let logic = match node {
+            Expr::Binary(ExprBinary { op, .. }) => match (op, is_changed(op.span())) {
+                (BinOp::And(_), false) | (BinOp::Or(_), true) => Some(Logic::And),
+                (BinOp::Or(_), false) | (BinOp::And(_), true) => Some(Logic::Or),
+                _ => None,
+            },
+            _ => None,
+        };
+        // Without its `!`, only the operand is left of `!a`.
+        let is_gone = matches!(node, Expr::Unary(not) if is_changed(not.op.span()));
+        let is_part = logic.is_some() && logic == self.within;
+        if !is_gone && !is_part {
+            let Range { start, end } = node.span().byte_range();
+            self.found.push((discriminant(node), start, end));
+        }
+        let outer = mem::replace(&mut self.within, logic);
+        visit::visit_expr(self, node);
+        self.within = outer;
+    }
+}
+
+/// Whether the compiler is told to refuse what it would only warn of. Then a mutant
+/// that it warns of does not build, and one behind a switch would.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lints {
+    Warn,
+    Deny,
+}
+
+/// Looks for that in the files where a project can say so.
+// shortcut: by the words, so that some mutants are built alone without need. What the
+// build command or the machine's own environment adds is not seen.
+fn lints(root: &Path, files: &[String]) -> Result<Lints> {
+    for file in files {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let is_set_here =
+            is_root(file) || ["Cargo.toml", "config.toml", "config", "build.rs"].contains(&name);
+        if !is_set_here {
+            continue;
+        }
+        let text = project::source(root, file)?.unwrap_or_default();
+        let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+        if has(&["deny", "forbid", "-D", "-F"]) && has(&["warnings", "unused"]) {
+            return Ok(Lints::Deny);
+        }
+    }
+    Ok(Lints::Warn)
+}
+
 /// Finds the expressions of the mutants, but not in what is worked out while
 /// compiling, where nothing can be switched later.
-struct Finder {
-    /// The mutant at each byte of the file where an operator starts.
-    places: BTreeMap<usize, usize>,
+struct Finder<'a> {
+    places: Places<'a>,
+    lints: Lints,
+    /// Where the operators are that a whole statement or arm is for.
+    standing_alone: BTreeSet<usize>,
     sites: Vec<Site>,
 }
 
-/// Whether this is `a && b` or `a || b`, as `like` is, and has no brackets.
-fn is_same(expr: &Expr, like: &BinOp) -> bool {
-    let Expr::Binary(ExprBinary { op, .. }) = expr else {
-        return false;
-    };
-    matches!(
-        (op, like),
-        (BinOp::And(_), BinOp::And(_)) | (BinOp::Or(_), BinOp::Or(_))
-    )
+/// The expression without the brackets around it.
+fn bare(expr: &Expr) -> &Expr {
+    match expr {
+        Expr::Paren(inner) => bare(&inner.expr),
+        Expr::Group(inner) => bare(&inner.expr),
+        _ => expr,
+    }
 }
 
-impl Finder {
+/// Whether the compiler knows the value, as far as one can tell by its looks.
+fn is_constant(expr: &Expr) -> bool {
+    match bare(expr) {
+        Expr::Lit(_) => true,
+        Expr::Unary(ExprUnary { expr, .. }) => is_constant(expr),
+        Expr::Cast(cast) => is_constant(&cast.expr),
+        Expr::Binary(ExprBinary { left, right, .. }) => is_constant(left) && is_constant(right),
+        Expr::Path(path) => path.path.segments.last().is_some_and(|last| {
+            let name = last.ident.to_string();
+            name.chars().all(|c| !c.is_lowercase())
+        }),
+        _ => false,
+    }
+}
+
+impl Finder<'_> {
+    /// Leaves the mutant at this operator to a build of its own.
+    fn leave(&mut self, operator: impl Spanned) {
+        self.places.remove(&operator.span().byte_range().start);
+    }
+
     /// Notes the site of the operator, if it is one of the mutants'.
     fn add(
         &mut self,
@@ -310,7 +455,7 @@ impl Finder {
         kind: &str,
         between: String,
     ) {
-        let Some(mutant) = self.places.get(&operator.start).copied() else {
+        let Some(&(mutant, _)) = self.places.get(&operator.start) else {
             return;
         };
         self.sites.push(Site {
@@ -362,23 +507,22 @@ fn has_let(expr: &Expr) -> bool {
     }
 }
 
-impl<'ast> Visit<'ast> for Finder {
+impl<'ast> Visit<'ast> for Finder<'_> {
     fn visit_expr_binary(&mut self, node: &'ast ExprBinary) {
         let (left, right) = (node.left.span(), node.right.span());
         let chain = has_let(&node.left) || has_let(&node.right);
-        // `&&` binds tighter than `||`, so in a chain the mutant is another
-        // expression than the one with only this operator switched. Such a mutant
-        // needs a build of its own: `a && b && c` with `||` first is
-        // `a || (b && c)`, and `a || b || c` with `&&` last is `a || (b && c)`.
-        if is_same(&node.left, &node.op) {
-            let regrouped = match (&node.op, &*node.left) {
-                (BinOp::And(_), Expr::Binary(left)) => &left.op,
-                _ => &node.op,
-            };
-            self.places.remove(&regrouped.span().byte_range().start);
-        }
-        if let Some((kind, original, replacement)) = switch(&node.op).filter(|_| !chain) {
-            let operator = node.op.span().byte_range();
+        // `x >= 0` is always so when `x` has no sign, and the compiler says that.
+        let is_plain = |side: &Expr| matches!(bare(side), Expr::Lit(_) | Expr::Unary(_));
+        let warned = self.lints == Lints::Deny && (is_plain(&node.left) || is_plain(&node.right));
+        let operator = node.op.span().byte_range();
+        let kind = switch(&node.op).filter(|(kind, ..)| match *kind {
+            "compare" => !warned,
+            // Within more than itself, it has to keep what its right side borrows for
+            // longer than an `if` does.
+            "assign" => self.standing_alone.contains(&operator.start),
+            _ => !chain,
+        });
+        if let Some((kind, original, replacement)) = kind {
             let whole = left.byte_range().start..right.byte_range().end;
             let lines = left.start().line..=right.end().line;
             let between = format!(", {original} {replacement},");
@@ -389,6 +533,10 @@ impl<'ast> Visit<'ast> for Finder {
 
     fn visit_expr_unary(&mut self, node: &'ast ExprUnary) {
         if let UnOp::Not(not) = &node.op {
+            // Without the `!`, the compiler finds these brackets needless.
+            if self.lints == Lints::Deny && matches!(*node.expr, Expr::Paren(_)) {
+                self.leave(not);
+            }
             let operand = node.expr.span();
             let operator = not.span().byte_range();
             let whole = operator.start..operand.byte_range().end;
@@ -410,6 +558,30 @@ impl<'ast> Visit<'ast> for Finder {
                 "literal",
                 between,
             );
+        }
+    }
+
+    fn visit_stmt(&mut self, node: &'ast Stmt) {
+        if let Stmt::Expr(Expr::Binary(alone), Some(_)) = node {
+            self.standing_alone
+                .insert(alone.op.span().byte_range().start);
+        }
+        visit::visit_stmt(self, node);
+    }
+
+    fn visit_arm(&mut self, node: &'ast Arm) {
+        if let Expr::Binary(alone) = &*node.body {
+            self.standing_alone
+                .insert(alone.op.span().byte_range().start);
+        }
+        visit::visit_arm(self, node);
+    }
+
+    // The compiler refuses an index that it knows to be outside of an array.
+    fn visit_expr_index(&mut self, node: &'ast ExprIndex) {
+        self.visit_expr(&node.expr);
+        if !is_constant(&node.index) {
+            self.visit_expr(&node.index);
         }
     }
 
@@ -451,6 +623,50 @@ impl<'ast> Visit<'ast> for Finder {
 mod tests {
     use super::*;
 
+    /// The numbers of the mutants that get a switch.
+    fn switchable(text: &str, mutants: &[Mutant], lints: Lints) -> BTreeSet<usize> {
+        let places = mutants.iter().enumerate();
+        let places = places.map(|(index, mutant)| (mutant.offset(), (index + 1, mutant)));
+        let sites = sites("src/lib.rs", text, places.collect(), lints).unwrap();
+        sites.iter().map(|site| site.mutant).collect()
+    }
+
+    /// Those that would be another program than their own text, or no program.
+    #[test]
+    fn a_mutant_that_a_switch_cannot_be_is_built_alone() {
+        let alone = |body: &str, lints| {
+            let text = format!("fn f() {{ {body} }}");
+            let mutants = mutate::find("src/lib.rs", &text).unwrap();
+            let switched = switchable(&text, &mutants, lints);
+            mutants.len() - switched.len()
+        };
+        for (body, count) in [
+            ("a**b;", 1),
+            ("a * *b;", 0),
+            ("a as u32 <= b;", 1),
+            ("(a as u32) <= b;", 0),
+            ("a<=-1;", 1),
+            ("a <= -1;", 0),
+            ("if!a {}", 1),
+            ("if !a {}", 0),
+            ("a&!&b;", 1),
+            ("!!a;", 0),
+            ("!a == b;", 0),
+            ("a += 1;", 0),
+            ("match a { _ => a += 1, }", 0),
+            ("b = (a += 1, 2);", 1),
+            ("a[N - 1];", 1),
+            ("a[n - 1];", 0),
+            ("a > 0;", 0),
+            ("!(a);", 0),
+        ] {
+            assert_eq!(alone(body, Lints::Warn), count, "{body}");
+        }
+        for (body, count) in [("a > 0;", 1), ("a > b;", 0), ("!(a);", 1), ("a + 1;", 0)] {
+            assert_eq!(alone(body, Lints::Deny), count, "{body}");
+        }
+    }
+
     /// What an expression of `&&`, `||` and names comes to, and the names it asked.
     fn decide(expr: &Expr, switched: Option<usize>, values: u32) -> (bool, String) {
         match expr {
@@ -489,9 +705,7 @@ mod tests {
             let head = "fn f() -> bool { ";
             let text = format!("{head}{chain} }}");
             let mutants = mutate::find("src/lib.rs", &text).unwrap();
-            let places = mutants.iter().enumerate();
-            let places = places.map(|(index, mutant)| (mutant.offset(), index + 1));
-            let sites = sites("src/lib.rs", &text, places.collect()).unwrap();
+            let sites = switchable(&text, &mutants, Lints::Warn);
             for (index, mutant) in mutants.iter().enumerate() {
                 let mutated = mutant.mutated();
                 let mutated = &mutated[head.len()..mutated.len() - 2];
@@ -500,8 +714,7 @@ mod tests {
                     decide(&parsed(&chain), Some(at), values)
                         == decide(&parsed(mutated), None, values)
                 });
-                let switched = sites.iter().any(|site| site.mutant == index + 1);
-                assert_eq!(switched, same, "{chain} as {mutated}");
+                assert_eq!(sites.contains(&(index + 1)), same, "{chain} as {mutated}");
             }
         }
     }

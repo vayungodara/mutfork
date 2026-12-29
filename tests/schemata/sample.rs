@@ -123,6 +123,27 @@ fn added<T: AddAssign<U> + SubAssign<U>, U: Copy>(all: &mut [T], more: &[U]) {
     all[at(0)] += more[at(1)];
 }
 
+/// What the right side borrows is given back only after the whole statement.
+fn nested(cell: &RefCell<i32>) -> (i32, bool) {
+    let mut n = 1;
+    let (_, free) = (n += *cell.borrow(), cell.try_borrow_mut().is_ok());
+    match free {
+        true => n -= 1,
+        false => n *= 3,
+    }
+    (n, free)
+}
+
+/// With another operator, the first is a comment and the second no comparison.
+#[rustfmt::skip]
+fn unspaced(a: i64, b: &i64) -> (i64, bool) {
+    (a**b, a as i64 <= *b)
+}
+
+fn last(row: [i32; LIMIT]) -> i32 {
+    row[LIMIT - 1]
+}
+
 fn borrowed(values: &Mutex<Vec<i32>>, cell: &RefCell<i32>) -> bool {
     if values.lock().unwrap().len() > 2 && *cell.borrow() < 9 {
         *cell.borrow_mut() += 1;
@@ -221,6 +242,9 @@ fn main() {
         added(&mut all, &[3, 4]);
         all
     });
+    shown("nested", || nested(&RefCell::new(4)));
+    shown("unspaced", || (unspaced(3, &4), unspaced(4, &4)));
+    shown("last", || last([1, 2, 3]));
     shown("borrowed", || {
         let (values, cell) = (Mutex::new(vec![1, 2, 3]), RefCell::new(8));
         let first = borrowed(&values, &cell);

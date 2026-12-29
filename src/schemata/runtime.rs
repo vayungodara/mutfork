@@ -37,9 +37,11 @@ fn ask(mutant: u32) -> bool {
         }
         // To go on either way would be a guess, and its verdict worth nothing.
         Err(error) => {
-            eprintln!("mutfork: the agent of this VM does not answer: {error}");
-            // The agent finds this, so that nobody takes what follows for a failed
-            // test. It needs no file descriptor: the tests may have used up theirs.
+            // The agent looks for both of these, so that nobody takes what follows for
+            // a failed test. Not `eprintln!`: a test's own output goes when it aborts.
+            let said = format!("{UNANSWERED_SAID}: {error}\n");
+            let _ = std::io::stderr().write_all(said.as_bytes());
+            // It needs no file descriptor: the tests may have used up theirs.
             let _ = std::fs::create_dir(format!("{}{UNANSWERED}", socket().display()));
             std::process::abort();
         }

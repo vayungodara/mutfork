@@ -16,7 +16,7 @@ use mutfork_guest::proto::agent::{
 };
 use mutfork_guest::proto::init::guest_client::GuestClient;
 use mutfork_guest::proto::init::{ConfigureRequest, Hook, HookRequest, Why};
-use mutfork_guest::{Agent, serve};
+use mutfork_guest::{Agent, UNANSWERED_SAID, serve};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinHandle;
@@ -295,6 +295,12 @@ async fn a_test_that_could_not_ask_makes_the_end_worth_nothing() {
     machine.start("true", false).await.expect("it starts");
     assert_eq!(machine.exited().await.code, 0);
     assert!(!machine.asked(0).await.broken, "these tests could");
+
+    // One that could not leave the mark either.
+    let said = format!("echo '{UNANSWERED_SAID}: why' >&2; true");
+    machine.start(&said, false).await.expect("it starts");
+    assert_eq!(machine.exited().await.code, 0);
+    assert!(machine.asked(0).await.broken);
 }
 
 /// It once took its own program for the socket's path, and replaced it.

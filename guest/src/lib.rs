@@ -29,7 +29,13 @@ pub mod proto {
 /// The name the cluster's configuration gives this guest service.
 pub const SERVICE: &str = "mutfork";
 /// Where the tests ask. The runtime that mutfork adds to them has the same path.
-/// One that gets no answer makes a directory of this name and [`UNANSWERED`].
+/// One that gets no answer makes a directory of this name and [`UNANSWERED`], and
+/// writes [`UNANSWERED_SAID`] to its errors: either may not get through.
 pub const HOOK_SOCKET: &str = "/run/mutfork/hook";
 /// What the mark of a test that got no answer has after the socket's name.
 pub const UNANSWERED: &str = ".unanswered";
+/// What a test that got no answer says.
+pub const UNANSWERED_SAID: &str = "mutfork: the agent of this VM does not answer";
+/// Counted up with every change of what mutfork and the agent mean by a message. A
+/// cluster keeps the agent it was given, and mutfork uses only one of its own kind.
+pub const PROTOCOL: u32 = 2;

@@ -17,7 +17,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, watch};
 use tokio::time;
 
-use crate::UNANSWERED;
+use crate::{UNANSWERED, UNANSWERED_SAID};
 
 /// What the tests are told when no mutant is on. The numbers of mutants start at 1.
 const UNMUTATED: u32 = 0;
@@ -262,12 +262,15 @@ impl Agent {
             }
         };
         let event = time::timeout(wait, happened).await;
+        let event = event.unwrap_or(Event::Running);
         let state = self.state();
         let mark = state.unanswered.as_ref();
+        // One that cannot be looked for may be there.
+        let is_marked = mark.is_some_and(|mark| mark.try_exists().unwrap_or(true));
         Next {
-            event: event.unwrap_or(Event::Running),
+            broken: is_marked || is_said(&event),
+            event,
             ran: state.ran(),
-            broken: mark.is_some_and(|mark| mark.exists()),
         }
     }
 
@@ -374,6 +377,13 @@ impl Agent {
         }
         answered
     }
+}
+
+/// Whether the output has what a test says that could not ask here.
+fn is_said(event: &Event) -> bool {
+    let said = UNANSWERED_SAID.as_bytes();
+    matches!(event, Event::Exited(Exited { output, .. })
+        if output.windows(said.len()).any(|part| part == said))
 }
 
 fn code(ended: io::Result<ExitStatus>) -> i32 {

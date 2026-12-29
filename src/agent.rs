@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use mutfork_guest::SERVICE;
 use mutfork_guest::proto::agent::{
     NextAnswer, NextRequest, ProceedAnswer, ProceedRequest, StartAnswer, StartRequest,
     StatusAnswer, StatusRequest, next_answer::Event,
 };
+use mutfork_guest::{PROTOCOL, SERVICE};
 use prost::Message;
 
 use crate::runner::tail;
@@ -145,6 +145,18 @@ impl Agent<'_> {
 
     pub fn status(&self, limit: Duration) -> Result<StatusAnswer> {
         self.call("Status", &StatusRequest {}, limit)
+    }
+
+    /// Fails when the cluster has the agent of another mutfork: what that one leaves
+    /// out would be taken for 0, and for no.
+    pub fn check(&self) -> Result<()> {
+        let protocol = self.status(CALL_LIMIT)?.protocol;
+        ensure!(
+            protocol == PROTOCOL,
+            "the cluster's guest service `{SERVICE}` speaks version {protocol}, and this mutfork \
+             {PROTOCOL}: install the one from this mutfork's guest/, as its README.md says"
+        );
+        Ok(())
     }
 
     /// The mutants gone past unmutated so far.

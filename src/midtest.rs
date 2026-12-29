@@ -34,6 +34,8 @@ use crate::virtax::Virtax;
 /// to 10 s for the agent to hear of the fork, and then starts it all the same.
 const ACTIVATION_LIMIT: Duration = Duration::from_secs(20);
 const ACTIVATION_PAUSE: Duration = Duration::from_millis(5);
+/// How much longer than their timeout the tests may seem to run from here.
+const AGENT_GRACE: Duration = Duration::from_secs(120);
 /// How many builds may fail over a mutant before all are tried one by one.
 const BUILDS: usize = 20;
 
@@ -53,6 +55,7 @@ pub(crate) fn measure(
         vx,
         machine: &source.machine,
     };
+    agent.check()?;
     let building = Instant::now();
     build(&source, config, &mut schemata)?;
     let built = building.elapsed();
@@ -242,10 +245,19 @@ impl Engine<'_> {
         timing: &mut Timing,
     ) -> Result<Judged> {
         let started = Instant::now();
+        // The agent's count is what the tests had. This only ends a wait for an agent
+        // that does not count.
+        let limit = timeout.saturating_sub(ran) + AGENT_GRACE;
         let exited = loop {
             if ran >= timeout {
                 break None;
             }
+            ensure!(
+                started.elapsed() < limit,
+                "the agent says after {} that the tests have run for {}",
+                human(started.elapsed()),
+                human(ran)
+            );
             let happened;
             (happened, ran) = agent.next(timeout - ran)?;
             match happened {

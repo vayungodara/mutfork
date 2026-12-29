@@ -94,6 +94,7 @@ impl From<crate::Status> for api::StatusAnswer {
             active: status.active,
             passed: status.passed,
             ran_ms: millis(status.ran),
+            protocol: crate::PROTOCOL,
         }
     }
 }

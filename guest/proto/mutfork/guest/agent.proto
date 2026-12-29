@@ -80,4 +80,6 @@ message StatusAnswer {
   repeated uint32 passed = 4;
   // As in NextAnswer.
   uint64 ran_ms = 5;
+  // Which meaning these messages have: mutfork refuses an agent with another one.
+  uint32 protocol = 6;
 }
