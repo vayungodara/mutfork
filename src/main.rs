@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
+use mutfork::bench::{self, Plan, Summary};
+use mutfork::runner::Engine;
 use mutfork::sdk::SdkVirtax;
 use mutfork::settings::Settings;
 use mutfork::{html, project, runner};
@@ -23,6 +25,8 @@ struct Cli {
 enum Sub {
     /// Test every mutant of a Rust project in a fork of one running VM
     Run(Box<Run>),
+    /// Compare the engines: whole runs with each, again and again
+    Bench(Box<Bench>),
     /// List the mutants of a Rust project, without a cluster
     Mutants {
         /// The project's directory
@@ -45,6 +49,34 @@ struct Run {
     /// The JSON report of a run to state the speedup over, usually at -j 1
     #[arg(long, value_name = "PATH")]
     baseline: Option<PathBuf>,
+    #[command(flatten)]
+    settings: Settings,
+    #[command(flatten)]
+    cluster: Cluster,
+}
+
+#[derive(Args)]
+struct Bench {
+    /// The project's directory
+    project: PathBuf,
+    /// The engines to compare; those the project can use unless given
+    #[arg(long, value_enum, value_delimiter = ',')]
+    engines: Vec<Engine>,
+    /// Every one of these at -j
+    #[arg(long = "at", value_name = "N,...", value_delimiter = ',', default_values_t = [1, 2, 4, 8])]
+    concurrency: Vec<usize>,
+    /// Runs of each engine at each concurrency
+    #[arg(long, default_value_t = 5)]
+    trials: usize,
+    /// Forks made after each run to time the first answer of the --database
+    #[arg(long, default_value_t = 10)]
+    probes: usize,
+    /// The directory for bench.json, bench.md and the report of every run
+    #[arg(long, value_name = "PATH")]
+    out: PathBuf,
+    /// Where this runs and on what, for the reader of the tables
+    #[arg(long, default_value = "")]
+    note: String,
     #[command(flatten)]
     settings: Settings,
     #[command(flatten)]
@@ -112,6 +144,7 @@ fn main() -> Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Sub::Bench(bench) => return compare(*bench),
         Sub::Mutants { project: root } => {
             let mutants = project::mutants(&root, &project::files(&root)?)?;
             for mutant in &mutants {
@@ -129,6 +162,55 @@ fn main() -> Result<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn compare(bench: Bench) -> Result<ExitCode> {
+    if bench.settings.engine.is_some() || bench.settings.concurrency.is_some() {
+        bail!("bench runs many engines and concurrencies: use --engines and --at");
+    }
+    if bench.concurrency.contains(&0) || bench.trials == 0 {
+        bail!("there is nothing to run with a 0 in --at or --trials");
+    }
+    let settings = bench.settings.or(Settings::load(&bench.project)?);
+    let mut config = settings.config(run_id()?);
+    config.probes = bench.probes;
+    let engines = match (&*bench.engines, &config.database) {
+        ([], Some(_)) => vec![Engine::PgTemplate, Engine::Legacy, Engine::MidTest],
+        ([], None) => vec![Engine::Legacy, Engine::MidTest],
+        (engines, _) => engines.to_vec(),
+    };
+    let plan = Plan {
+        engines,
+        concurrency: bench.concurrency,
+        trials: bench.trials,
+    };
+    let runs = bench.out.join("runs");
+    fs::create_dir_all(&runs).with_context(|| format!("cannot make {}", runs.display()))?;
+    let vx = bench.cluster.connect()?;
+    let virtax = vx.version()?;
+    let trials = bench::run(&vx, &bench.project, &config, &plan, |trial| {
+        let Ok(report) = &trial.report else {
+            return Ok(());
+        };
+        let (engine, at, number) = (trial.engine.name(), trial.concurrency, trial.number);
+        let path = runs.join(format!("{engine}-j{at}-{number}.json"));
+        write(&path, &format!("{:#}\n", report.json()))
+    })?;
+    let summary = Summary {
+        trials: &trials,
+        note: &bench.note,
+        virtax: &virtax,
+    };
+    println!("\n{}", summary.markdown());
+    write(
+        &bench.out.join("bench.json"),
+        &format!("{:#}\n", summary.json()),
+    )?;
+    write(&bench.out.join("bench.md"), &summary.markdown())?;
+    Ok(match summary.is_clean() {
+        true => ExitCode::SUCCESS,
+        false => ExitCode::FAILURE,
+    })
 }
 
 /// A name for this run that no other run on this computer has.

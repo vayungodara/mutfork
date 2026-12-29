@@ -89,6 +89,8 @@ fn config() -> Config {
         timeout: None,
         concurrency: 2,
         engine: Engine::MidTest,
+        database: None,
+        probes: 0,
     }
 }
 

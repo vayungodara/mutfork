@@ -4,6 +4,7 @@
 //! tests every mutant in its own fork of that running VM.
 
 mod agent;
+pub mod bench;
 pub mod html;
 mod midtest;
 pub mod mock;
@@ -14,4 +15,5 @@ pub mod runner;
 pub mod schemata;
 pub mod sdk;
 pub mod settings;
+mod template;
 pub mod virtax;

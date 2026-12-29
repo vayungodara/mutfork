@@ -9,3 +9,7 @@ engine = "midtest"
 
 # Seconds. The tests take less than one.
 timeout = 20
+
+# What tells the tests of their database, and where it is. Only `mutfork bench` and
+# `--engine pg-template` use it.
+database = "SETTLEMENT_DATABASE=desk@127.0.0.1:54321/settlement"

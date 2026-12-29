@@ -3,6 +3,7 @@
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -15,12 +16,15 @@ use crate::midtest;
 use crate::mutate::Mutant;
 use crate::project;
 use crate::report::{How, Outcome, Prepared, Report, Tested, Timing, human};
+use crate::template::{self, Database};
 use crate::virtax::{Boot, Exec, Exit, Fork, Kind, Resource, Virtax};
 
 /// Where the project is inside every machine.
 pub const WORKDIR: &str = "/work";
 /// How long the setup, the first build or one mutant's build may take.
 pub(crate) const BUILD_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// How long a fork's database may take to answer once.
+const PROBE_LIMIT: Duration = Duration::from_secs(30);
 /// The test timeout when none is given: this many times the unmutated run, and
 /// never less than the floor, because short runs vary most.
 const TIMEOUT_FACTOR: u32 = 5;
@@ -30,7 +34,7 @@ const TIMEOUT_FLOOR: Duration = Duration::from_secs(10);
 const SWEEPS: u32 = 5;
 const SWEEP_PAUSE: Duration = Duration::from_millis(500);
 
-/// How the mutants are tried. Both engines give every mutant the same verdict.
+/// How the mutants are tried. Every engine gives every mutant the same verdict.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
@@ -44,6 +48,11 @@ pub enum Engine {
     /// guest service `mutfork` on the cluster.
     #[value(name = "midtest")]
     MidTest,
+    /// Without forks, to compare them with: one VM as large as all of them, and a
+    /// copy of the PostgreSQL `--database` for each mutant.
+    #[value(name = "pg-template")]
+    #[serde(rename = "pg-template")]
+    PgTemplate,
 }
 
 impl Engine {
@@ -52,6 +61,7 @@ impl Engine {
         match self {
             Self::Legacy => "legacy",
             Self::MidTest => "midtest",
+            Self::PgTemplate => "pg-template",
         }
     }
 }
@@ -74,6 +84,12 @@ pub struct Config {
     /// How many forks run at the same time.
     pub concurrency: usize,
     pub engine: Engine,
+    /// The PostgreSQL database that the tests use, as `VARIABLE=user@host:port/name`,
+    /// where the variable is what tells the tests of it.
+    pub database: Option<String>,
+    /// How many forks to make after the mutants only to time the first answer of
+    /// that database in each.
+    pub probes: usize,
 }
 
 /// Tests every mutant of the project, and removes all it made on the cluster.
@@ -98,6 +114,7 @@ pub fn run(vx: &dyn Virtax, root: &Path, config: &Config) -> Result<Report> {
     let measured = match config.engine {
         Engine::Legacy => measure(vx, config, &archive, &mutants),
         Engine::MidTest => midtest::measure(vx, config, root, &files, &archive, &mutants),
+        Engine::PgTemplate => template::measure(vx, config, &archive, &mutants),
     };
     // Whatever failed may have made something all the same, and be late with it.
     let calm = measured.as_ref().is_ok_and(|report| report.errors() == 0);
@@ -173,6 +190,7 @@ fn measure(vx: &dyn Virtax, config: &Config, archive: &[u8], mutants: &[Mutant])
     let (control, timeout) = template.control(&mutants[0])?;
     let first = Instant::now();
     let tested = template.test_all(mutants, timeout);
+    let wall = first.elapsed();
     Ok(Report {
         project: String::new(),
         config: config.clone(),
@@ -181,7 +199,8 @@ fn measure(vx: &dyn Virtax, config: &Config, archive: &[u8], mutants: &[Mutant])
         prepared,
         control,
         tested,
-        wall: first.elapsed(),
+        wall,
+        first_queries: template.probe()?,
         leaked: None,
         baseline: None,
     })
@@ -433,6 +452,34 @@ impl Drop for Lease<'_> {
     }
 }
 
+/// Does something `count` times, as often at once as there are workers, and gives
+/// what came of it in order, or the first failure.
+pub(crate) fn in_parallel<T: Send>(
+    workers: usize,
+    count: usize,
+    work: impl Fn(usize) -> Result<T> + Sync,
+) -> Result<Vec<T>> {
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::new());
+    thread::scope(|scope| {
+        for _ in 0..workers.min(count) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= count {
+                        return;
+                    }
+                    let one = caught(|| work(index));
+                    done.lock().expect("lock poisoned").push((index, one));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().expect("lock poisoned");
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, one)| one).collect()
+}
+
 /// Does the work, and makes a panic in it a failure of this work alone.
 pub(crate) fn caught<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     panic::catch_unwind(AssertUnwindSafe(work))
@@ -520,6 +567,35 @@ impl Template<'_> {
     /// Starts a fork of it for this lease, and gives its id.
     pub fn fork(&self, lease: &mut Lease) -> Result<String> {
         lease.fork(&self.point, &self.disk, &self.network)
+    }
+
+    /// How long it takes from asking for a fork until the database in it answers
+    /// a query, as often and as many at a time as the configuration says.
+    pub fn probe(&self) -> Result<Vec<Duration>> {
+        let Some(database) = &self.config.database else {
+            return Ok(Vec::new());
+        };
+        let database: Database = database.parse()?;
+        let ask = database.ask();
+        in_parallel(self.config.concurrency, self.config.probes, |index| {
+            let name = resource_name(&self.config.run, &format!("probe{index}"));
+            let mut lease = Lease::new(self.vx, name);
+            let started = Instant::now();
+            let machine = self.fork(&mut lease)?;
+            let answered = self.vx.exec(&Exec {
+                machine: &machine,
+                cwd: "/",
+                command: &ask,
+                timeout: PROBE_LIMIT,
+            })?;
+            match answered.exit {
+                Exit::Code(0) => Ok(started.elapsed()),
+                _ => bail!(
+                    "the database does not answer in a fork: {}",
+                    answered.output
+                ),
+            }
+        })
     }
 
     /// Tests the mutants, as many at a time as the configuration says.

@@ -10,6 +10,9 @@ use anyhow::{Context, Result, ensure};
 
 use crate::virtax::{self, Boot, Error, Exec, ExecOutput, Fork, Kind, Resource, Virtax, Why};
 
+/// What the one worker of this cluster has.
+const PROCESSORS: u32 = 8;
+
 /// A machine's files by absolute path.
 pub type Files = BTreeMap<String, Vec<u8>>;
 type Guest = dyn Fn(&Files, &str) -> Result<ExecOutput> + Send + Sync;
@@ -250,6 +253,10 @@ impl Virtax for MockVirtax {
 
     fn create_machine(&self, boot: &Boot) -> virtax::Result<String> {
         self.unless_interrupted(boot.name)?;
+        if boot.cpus > PROCESSORS {
+            let why = Why::Failed(format!("no worker has {} processors", boot.cpus));
+            return Err(Error::new(boot.name, why));
+        }
         let mut state = self.state();
         Ok(state.add_machine(boot.name, boot.disk, boot.network)?)
     }
@@ -328,6 +335,10 @@ impl Virtax for MockVirtax {
     fn require_service(&self, service: &str) -> virtax::Result<()> {
         let why = Why::Failed("this cluster does not have it".to_owned());
         Err(Error::new(service, why))
+    }
+
+    fn most_processors(&self) -> virtax::Result<u32> {
+        Ok(PROCESSORS)
     }
 
     fn interrupted(&self) -> bool {

@@ -128,6 +128,9 @@ pub struct Report {
     pub tested: Vec<Tested>,
     /// All mutants, from the first fork to the last removal.
     pub wall: Duration,
+    /// From asking for a fork until the database in it answered a query, for the
+    /// forks made after the mutants to time just that.
+    pub first_queries: Vec<Duration>,
     /// How many things the run left on the cluster, or `None` when the cluster
     /// did not say.
     pub leaked: Option<usize>,
@@ -312,6 +315,7 @@ impl Report {
             "fork_latency": self.forks().as_ref().map(latency_json),
             "activation_latency": self.activations().as_ref().map(latency_json),
             "capture_latency": self.captures().as_ref().map(latency_json),
+            "first_query_latency": Latency::of(self.first_queries.clone()).as_ref().map(latency_json),
             "timing": {
                 "wall_ms": millis(self.wall),
                 "sequential_ms": millis(self.sequential()),
@@ -325,7 +329,7 @@ impl Report {
     }
 }
 
-fn latency_json(latency: &Latency) -> Value {
+pub(crate) fn latency_json(latency: &Latency) -> Value {
     json!({
         "count": latency.count,
         "p50_ms": millis(latency.p50),
@@ -385,7 +389,7 @@ fn timing_json(timing: &Timing) -> Value {
     })
 }
 
-fn millis(time: Duration) -> f64 {
+pub(crate) fn millis(time: Duration) -> f64 {
     round(time.as_secs_f64() * 1000.0, 10.0)
 }
 
@@ -415,7 +419,7 @@ pub(crate) fn percent(share: f64) -> String {
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let width = match self.config.engine {
-            Engine::Legacy => 16,
+            Engine::Legacy | Engine::PgTemplate => 16,
             Engine::MidTest => 26,
         };
         let mut row = |name: &str, value: String| writeln!(f, "  {name:<width$}{value}");
@@ -444,10 +448,15 @@ impl fmt::Display for Report {
                 row(&format!("  {}", how.label()), self.decided(how).to_string())?;
             }
         }
+        let (forks, one) = match self.config.engine {
+            Engine::PgTemplate => ("copy latency", "copy"),
+            _ => ("fork latency", "fork"),
+        };
         let latencies = [
             ("capture latency", self.captures(), "capture"),
-            ("fork latency", self.forks(), "fork"),
+            (forks, self.forks(), one),
             ("mutant on after", self.activations(), "fork"),
+            ("first query", Latency::of(self.first_queries.clone()), one),
         ];
         for (name, latency, one) in latencies {
             let Some(latency) = latency else { continue };
@@ -552,6 +561,8 @@ pub(crate) mod tests {
                 timeout: None,
                 concurrency: 2,
                 engine: Engine::Legacy,
+                database: None,
+                probes: 0,
             },
             started: SystemTime::UNIX_EPOCH + ms(1_798_300_000_000),
             timeout: ms(5_000),
@@ -586,6 +597,7 @@ pub(crate) mod tests {
                 })
                 .collect(),
             wall: ms(2_500),
+            first_queries: vec![],
             leaked: Some(0),
             baseline: None,
         }

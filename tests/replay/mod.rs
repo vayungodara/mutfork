@@ -318,6 +318,10 @@ impl Virtax for Replay {
         }
     }
 
+    fn most_processors(&self) -> virtax::Result<u32> {
+        self.cluster.most_processors()
+    }
+
     fn interrupted(&self) -> bool {
         self.cluster.interrupted()
     }

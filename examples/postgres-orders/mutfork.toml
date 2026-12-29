@@ -7,3 +7,7 @@ setup = "sh setup.sh"
 # Seconds. In the live runs the tests took 3 at `-j 1` and 4.5 at `-j 4`, as a
 # median. The rest is for a slower host.
 timeout = 20
+
+# What tells the tests of their database, and where it is. Only `mutfork bench` and
+# `--engine pg-template` use it.
+database = "ORDERS_DATABASE=shop@127.0.0.1:54320/orders"

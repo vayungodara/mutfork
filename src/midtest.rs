@@ -99,6 +99,7 @@ pub(crate) fn measure(
     };
     engine.test_all(agent, &alone, timeout)?;
     let wall = engine.first.elapsed();
+    let first_queries = template.probe()?;
     let tested = engine.tested.into_inner().expect("lock poisoned");
     Ok(Report {
         project: String::new(),
@@ -109,6 +110,7 @@ pub(crate) fn measure(
         control,
         tested: tested.into_values().collect(),
         wall,
+        first_queries,
         leaked: None,
         baseline: None,
     })

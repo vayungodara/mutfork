@@ -41,6 +41,9 @@ fn header(report: &Report) -> String {
     let started = report.started.duration_since(SystemTime::UNIX_EPOCH);
     let how = match config.engine {
         Engine::Legacy => "each in its own live fork of one running VM",
+        Engine::PgTemplate => {
+            "each on its own copy of the database, in one VM without a single fork"
+        }
         Engine::MidTest => {
             "in one build and one run of the tests, with a live fork of the VM wherever one \
              first made a difference"
@@ -250,7 +253,7 @@ fn timeline(report: &Report) -> String {
     let wall = report.wall.as_secs_f64().max(f64::MIN_POSITIVE);
     let lanes = report.tested.iter().map(|one| one.worker + 1).max();
     let capture = match report.config.engine {
-        Engine::Legacy => "",
+        Engine::Legacy | Engine::PgTemplate => "",
         Engine::MidTest => "<li><i class=\"key capture\"></i> capture</li>",
     };
     let mut html = format!(

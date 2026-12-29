@@ -188,6 +188,8 @@ pub trait Virtax: Sync {
     ) -> Result<Vec<u8>>;
     /// Fails, saying how to add it, when machines cannot be given this service.
     fn require_service(&self, service: &str) -> Result<()>;
+    /// How many processors a machine can have at most: those of the largest worker.
+    fn most_processors(&self) -> Result<u32>;
 
     /// Whether mutfork was asked to stop. Nothing new is begun from then on, and
     /// only listing and removing still work.

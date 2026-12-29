@@ -47,6 +47,10 @@ pub struct Settings {
     /// How the mutants are tried [default: legacy]
     #[arg(long, value_enum)]
     pub engine: Option<Engine>,
+    /// The PostgreSQL database the tests use, and the variable that tells them of
+    /// it, as VARIABLE=user@host:port/name; for --engine pg-template and `bench`
+    #[arg(long)]
+    pub database: Option<String>,
 }
 
 impl Settings {
@@ -77,6 +81,7 @@ impl Settings {
             timeout: self.timeout.or(other.timeout),
             concurrency: self.concurrency.or(other.concurrency),
             engine: self.engine.or(other.engine),
+            database: self.database.or(other.database),
         }
     }
 
@@ -96,6 +101,8 @@ impl Settings {
                 .map(|seconds| Duration::from_secs(seconds.get())),
             concurrency: self.concurrency.map_or(4, NonZeroUsize::get),
             engine: self.engine.unwrap_or_default(),
+            database: self.database,
+            probes: 0,
         }
     }
 }

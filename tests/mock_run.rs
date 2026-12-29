@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use mutfork::bench::{self, Plan};
 use mutfork::mock::{Call, Files, MockVirtax};
 use mutfork::report::{Outcome, Report};
 use mutfork::runner::{self, Config, Engine};
@@ -32,6 +33,8 @@ fn config(concurrency: usize) -> Config {
         timeout: None,
         concurrency,
         engine: Engine::Legacy,
+        database: None,
+        probes: 0,
     }
 }
 
@@ -322,5 +325,97 @@ fn an_interrupted_run_ends_early_and_leaves_nothing_behind() {
         "{error}"
     );
     assert!(vx.forks() < 11, "not every mutant was begun");
+    assert_nothing_left(&vx);
+}
+
+/// The baseline without forks: it has to come to the same verdicts, and every copy
+/// it makes of the database has to go.
+#[test]
+fn one_vm_with_a_database_copy_for_each_mutant_agrees_with_forks() {
+    let databases = Arc::new(Mutex::new(BTreeSet::new()));
+    let vx = {
+        let databases = Arc::clone(&databases);
+        MockVirtax::new(move |files, command| {
+            let mut databases = databases.lock().expect("lock poisoned");
+            let words: Vec<&str> = command.split([' ', '\'']).collect();
+            if let Some(at) = words.iter().position(|word| *word == "TEMPLATE") {
+                assert_eq!(words[at + 1], "shop");
+                assert!(databases.insert(words[at - 1].to_owned()), "{command}");
+                return ended(Exit::Code(0));
+            }
+            if words.contains(&"DROP") {
+                databases.retain(|name| !words.contains(&&**name));
+                return ended(Exit::Code(0));
+            }
+            // With one worker, everything else happens in its directory.
+            let own = Files::from([(
+                TARGET.to_owned(),
+                match files.get("/mutfork-worker-0/src/lib.rs") {
+                    Some(text) => text.clone(),
+                    None => files[TARGET].clone(),
+                },
+            )]);
+            if !command.starts_with("export SHOP=127.0.0.1:5432/shop_") {
+                return cargo(&own, command);
+            }
+            let limit = if command.contains("shop_control") {
+                1800
+            } else {
+                10
+            };
+            let test = format!("; timeout -s KILL {limit} sh -c 'test'");
+            assert!(command.ends_with(&test), "{command}");
+            assert_eq!(databases.len(), 1, "the test has its copy");
+            let ran = cargo(&own, "test")?;
+            match ran.exit {
+                Exit::TimedOut => ended(Exit::Code(137)),
+                _ => Ok(ran),
+            }
+        })
+    };
+    let mut config = config(1);
+    config.engine = Engine::PgTemplate;
+    config.database = Some("SHOP=me@127.0.0.1:5432/shop".to_owned());
+    config.probes = 3;
+    let report = runner::run(&vx, pricing(), &config).expect("the run finishes");
+
+    let forks = MockVirtax::new(cargo);
+    let forks = runner::run(&forks, pricing(), &self::config(1)).expect("the run finishes");
+    for (one, forked) in report.tested.iter().zip(&forks.tested) {
+        assert_eq!(one.outcome, forked.outcome, "{}", one.mutant);
+        let copied = one.outcome != Outcome::Unviable;
+        assert_eq!(one.timing.fork.is_some(), copied, "{}", one.mutant);
+    }
+    assert_eq!(report.first_queries.len(), 3);
+    assert_eq!((vx.forks(), vx.captures()), (0, 0));
+    assert_eq!(*databases.lock().expect("lock poisoned"), BTreeSet::new());
+    assert_nothing_left(&vx);
+}
+
+#[test]
+fn a_benchmark_runs_every_engine_at_every_concurrency_and_says_which_run_failed() {
+    let vx = MockVirtax::new(cargo);
+    let plan = Plan {
+        engines: vec![Engine::Legacy, Engine::PgTemplate],
+        concurrency: vec![1, 4],
+        trials: 2,
+    };
+    let mut seen = 0;
+    let trials = bench::run(&vx, pricing(), &config(1), &plan, |_| {
+        seen += 1;
+        Ok(())
+    });
+    let trials = trials.expect("a failed run does not end it");
+    assert_eq!((trials.len(), seen), (8, 8));
+    // Each round begins with another engine.
+    let engines: Vec<Engine> = trials.iter().map(|trial| trial.engine).collect();
+    assert_eq!(engines[0], engines[5]);
+    for trial in &trials {
+        match &trial.report {
+            Ok(report) => assert_eq!(report.config.concurrency, trial.concurrency),
+            Err(why) => assert!(why.contains("--database"), "{why}"),
+        }
+        assert_eq!(trial.report.is_ok(), trial.engine == Engine::Legacy);
+    }
     assert_nothing_left(&vx);
 }

@@ -9,8 +9,8 @@ use std::future;
 use std::time::{Duration, Instant};
 
 use ::virtax::{
-    ApiKey, Arrival, Bytes, Client, DiskState, Ended, Exec as SdkExec, MachineId, Net, PointState,
-    RemoveDisks, Size, Typed, UsesService, Written,
+    ApiKey, Arrival, Bytes, Client, DiskState, Ended, Exec as SdkExec, MachineId, Member, Net,
+    PointState, RemoveDisks, Size, Typed, UsesService, Written,
 };
 use anyhow::Context;
 use tokio::runtime::{self, Runtime};
@@ -96,6 +96,18 @@ impl SdkVirtax {
             runtime,
             client,
             interrupted: watch::Sender::new(false),
+        })
+    }
+
+    /// The release of Virtax that the cluster runs.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the cluster does not answer or does not know the key.
+    pub fn version(&self) -> Result<String> {
+        let doing = "ask the cluster for its version".to_owned();
+        self.ask(doing, CALL_LIMIT, Interrupt::AtAnyTime, async || {
+            Ok(self.client.version().await?.build.to_string())
         })
     }
 
@@ -459,6 +471,19 @@ impl Virtax for SdkVirtax {
                      says, or use --engine legacy, which needs no {service}"
             ))),
             Err(error) => Err(error.into()),
+        })
+    }
+
+    fn most_processors(&self) -> Result<u32> {
+        let doing = "look how large the workers are".to_owned();
+        self.ask(doing, CALL_LIMIT, Interrupt::AtAnyTime, async || {
+            let nodes = self.client.nodes().await?;
+            let workers = nodes.members.iter().filter_map(|member| match member {
+                Member::Worker(worker) => worker.cpus,
+                _ => None,
+            });
+            let most = workers.max();
+            most.ok_or_else(|| Why::Failed("no worker has said how many it has".to_owned()))
         })
     }
 
