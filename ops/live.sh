@@ -11,7 +11,8 @@
 # builds and runs everything. RESULTS, ./live-results unless given, is made for the
 # reports and must not exist yet: those of an earlier run would pass for this one's.
 #
-#   QUICK=1     only the live tests and one run of each engine at -j 4
+#   QUICK=1     only the live tests and one run of each engine at -j 4, which leaves out
+#               the 175 runs that take hours
 #   FRESH=1     there is no cluster yet: make it, and put its key on the host
 #   BENCH="..." options for every `mutfork bench`, such as "--memory 1G --timeout 60"
 #   NOTE="..."  what the host is, for the tables
@@ -201,7 +202,14 @@ compare() {
     scripts/bench_compare.sh "$out/$to" --api-key-file "$key" --note "$note" $bench "$@" || status=1
 }
 compare parity --at 4 --trials 1
-[ -n "$quick" ] || compare bench
+if [ -z "$quick" ]; then
+    compare bench
+    # Where a fork pays: tests that take long to get to the mutants. The sleep stands in
+    # for that, and is said to be one in the tables.
+    note="$note Each run of the tests begins with 30 s of sleep." EXAMPLES=postgres-settlement
+    export EXAMPLES
+    compare slow-start --at 4 --test 'sleep 30 && cargo test --offline' --timeout 120
+fi
 echo "$id $status" >"$out/status"
 HOST
 quoted() { printf "'%s' " "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
