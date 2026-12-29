@@ -1,9 +1,9 @@
 //! Operators in every kind of place, each of which writes down what it did.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::fmt::Debug;
-use std::ops::{Add, AddAssign, Not, Sub, SubAssign};
+use std::ops::{Add, AddAssign, Neg, Not, Sub, SubAssign};
 use std::panic::catch_unwind;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -36,6 +36,43 @@ impl Sub<i32> for Odd {
     type Output = usize;
     fn sub(self, _: i32) -> usize {
         0
+    }
+}
+
+/// The same with a place to keep it.
+struct Kept(u8);
+
+impl AddAssign<u8> for Kept {
+    fn add_assign(&mut self, _: u8) {
+        self.0 = 1;
+    }
+}
+
+impl SubAssign<u8> for Kept {
+    fn sub_assign(&mut self, _: u8) {
+        self.0 = 2;
+    }
+}
+
+impl SubAssign<i32> for Kept {
+    fn sub_assign(&mut self, _: i32) {
+        self.0 = 0;
+    }
+}
+
+/// Tells when it goes.
+struct Going<'a>(u8, &'a Cell<bool>);
+
+impl<'a> Neg for Going<'a> {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self(2, self.1)
+    }
+}
+
+impl Drop for Going<'_> {
+    fn drop(&mut self) {
+        self.1.set(true);
     }
 }
 
@@ -185,6 +222,27 @@ fn inferred(at: Instant, more: Duration, mut value: bool) -> (Duration, i32, boo
     (later.duration_since(at), taken, value, same)
 }
 
+/// What `n` is comes from the operator, and with the other one it is another number.
+fn told_by_the_operator(at: Instant, more: Duration) -> (usize, u8, bool) {
+    let n = 1;
+    let sum = Odd + n;
+    let n = 1;
+    let mut kept = Kept(0);
+    kept += n;
+    let more = more.into();
+    (sum, kept.0, at + more > at)
+}
+
+/// What an operand is made of goes after the statement, not after the operand.
+fn going(gone: &Cell<bool>) -> (u8, bool, bool, bool) {
+    let pair = ((-Going(1, gone)).0 + 1, gone.replace(false));
+    let mut sum = 1;
+    let of = |n| Going(n, gone);
+    let whole = (!(of(3).0 > 2), gone.replace(false));
+    sum += of(sum).0;
+    (pair.0 + sum, pair.1, whole.0, whole.1)
+}
+
 fn borrowed(values: &Mutex<Vec<i32>>, cell: &RefCell<i32>) -> bool {
     if values.lock().unwrap().len() > 2 && *cell.borrow() < 9 {
         *cell.borrow_mut() += 1;
@@ -289,6 +347,10 @@ fn main() {
     shown("inferred", || {
         inferred(Instant::now(), Duration::from_secs(2), false)
     });
+    shown("told", || {
+        told_by_the_operator(Instant::now(), Duration::from_secs(2))
+    });
+    shown("going", || going(&Cell::new(false)));
     shown("borrowed", || {
         let (values, cell) = (Mutex::new(vec![1, 2, 3]), RefCell::new(8));
         let first = borrowed(&values, &cell);

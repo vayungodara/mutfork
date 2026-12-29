@@ -12,7 +12,7 @@ use std::ops::{Range, RangeInclusive};
 use std::thread;
 
 use anyhow::{Context, Result};
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::Span;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
@@ -59,7 +59,6 @@ struct Site {
     open: String,
     operator: Range<usize>,
     between: String,
-    close: String,
     /// The whole expression, operands and all.
     whole: Range<usize>,
 }
@@ -262,7 +261,7 @@ fn switched(text: &str, sites: &[Site]) -> String {
     for site in sites {
         let Range { start, end } = site.whole;
         let length = isize::try_from(end - start).expect("no file is that long");
-        edits.push((end, 0, length, end..end, &site.close));
+        edits.push((end, 0, length, end..end, ")"));
         edits.push((start, 1, -length, start..start, &site.open));
         let operator = site.operator.clone();
         edits.push((operator.start, 2, 0, operator, &site.between));
@@ -398,15 +397,8 @@ impl Finder<'_> {
         kind: &str,
         between: String,
     ) {
-        let Some(&(number, mutant)) = self.places.get(&operator.start) else {
+        let Some(&(number, _)) = self.places.get(&operator.start) else {
             return;
-        };
-        let close = match kind {
-            "compute" | "compute_plain" | "negate" => match alone(mutant, &whole) {
-                Some(text) => format!(", {text})"),
-                None => return,
-            },
-            _ => ")".to_owned(),
         };
         self.sites.push(Site {
             mutant: number,
@@ -414,7 +406,6 @@ impl Finder<'_> {
             open: format!("crate::__mutfork::{kind}!({number}, "),
             operator,
             between,
-            close,
             whole,
         });
     }
@@ -436,29 +427,6 @@ impl Finder<'_> {
         if signature.constness.is_none() {
             self.visit_block(body);
         }
-    }
-}
-
-/// What the mutant has in the place of this expression, on one line so that all others
-/// keep their numbers. `None` if it cannot be on one.
-fn alone(mutant: &Mutant, whole: &Range<usize>) -> Option<String> {
-    let end = whole.end + mutant.replacement.len() - mutant.original.len();
-    let tokens: TokenStream = mutant.mutated()[whole.start..end].parse().ok()?;
-    let text = tokens.to_string();
-    (!text.contains('\n')).then_some(text)
-}
-
-/// Whether nothing that this makes on its way has to stay for longer than it takes.
-fn is_plain(expr: &Expr) -> bool {
-    match expr {
-        Expr::Lit(_) | Expr::Path(_) => true,
-        Expr::Paren(inner) => is_plain(&inner.expr),
-        Expr::Unary(inner) => is_plain(&inner.expr),
-        Expr::Cast(inner) => is_plain(&inner.expr),
-        Expr::Field(inner) => is_plain(&inner.base),
-        Expr::Index(inner) => is_plain(&inner.expr) && is_plain(&inner.index),
-        Expr::Binary(inner) => is_plain(&inner.left) && is_plain(&inner.right),
-        _ => false,
     }
 }
 
@@ -509,10 +477,6 @@ impl<'ast> Visit<'ast> for Finder<'_> {
             let whole = left.byte_range().start..right.byte_range().end;
             let lines = left.start().line..=right.end().line;
             let between = format!(", {original} {replacement},");
-            let kind = match kind {
-                "compute" if is_plain(&node.left) && is_plain(&node.right) => "compute_plain",
-                _ => kind,
-            };
             self.add(operator, whole, lines, kind, between);
         }
         visit::visit_expr_binary(self, node);
@@ -687,7 +651,6 @@ mod tests {
             ("match !a { _ => {} }", 1),
             ("let ref b = !a;", 1),
             ("let b: bool = !a;", 0),
-            ("a + \"1\n\";", 1),
         ] {
             assert_eq!(alone(body), count, "{body}");
         }

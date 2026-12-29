@@ -138,14 +138,16 @@ fn a_mutant_switched_on_is_the_same_as_the_changed_source() {
     let project = Project::read(&project).expect("it is read");
     let mut schemata = Schemata::new(&project).expect("it is rewritten");
     let mutants = project.mutants;
-    let possible = schemata.embedded();
     // Until what does not compile is out of it, as in the VM.
     let program = loop {
         match compiled(&root.join("all"), &schemata.files("no answer")) {
             Ok(program) => break program,
             Err(said) => {
                 let blamed = schemata.blamed(&said);
-                assert!(blamed.len() < 4, "a few at a time: {said}");
+                assert!(
+                    blamed.len() < schemata.embedded().len(),
+                    "it says where: {said}"
+                );
                 schemata.leave_out(&blamed);
             }
         }
@@ -163,13 +165,12 @@ fn a_mutant_switched_on_is_the_same_as_the_changed_source() {
                 None => ("no mutant".to_owned(), mutants[0].source().to_owned()),
                 Some(index) => (mutants[index].to_string(), mutants[index].mutated()),
             };
-            let alone = root.join(format!("alone-{index}"));
-            let changed = compiled(&alone, &[("src/main.rs".to_owned(), text)]);
+            // It gets a build of its own.
             if index > 0 && !embedded.contains(&index) {
-                // Left out for a reason: it is no mutant, or not one to switch.
-                assert!(changed.is_err() || !possible.contains(&index), "{name}");
                 continue;
             }
+            let alone = root.join(format!("alone-{index}"));
+            let changed = compiled(&alone, &[("src/main.rs".to_owned(), text)]);
             let changed = changed.unwrap_or_else(|said| panic!("{name}: {said}"));
             let ran = Command::new(changed).output().expect("it runs");
             let expected = String::from_utf8(ran.stdout).expect("it is text");
@@ -201,6 +202,6 @@ fn a_mutant_switched_on_is_the_same_as_the_changed_source() {
         embedded.len(),
         mutants.len()
     );
-    assert!(embedded.len() > 45, "{}", embedded.len());
+    assert!(embedded.len() > 80, "{}", embedded.len());
     fs::remove_dir_all(root).expect("the builds are removed");
 }

@@ -115,37 +115,44 @@ macro_rules! compare {
     };
 }
 
-/// Never runs. A mutant has to be a program by itself, and beside the original the
-/// compiler may know types that the mutant alone leaves open.
-macro_rules! alone {
-    ($alone:expr) => {
-        if false {
-            let _ = $alone;
-            loop {}
-        }
-    };
+/// The numbers of the language, and `bool`. All their operators are there for the same
+/// types and give the same, so what the compiler takes an operand for is the same with
+/// each of them. Of other types it may take another one for the mutant, or none, or run
+/// other code when an operand goes. Such a mutant does not build here, and gets a build
+/// of its own.
+pub(crate) trait Plain {}
+
+macro_rules! plain {
+    ($($type:ty)*) => { $(impl Plain for $type {})* };
 }
+plain! { u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f32 f64 bool }
+impl<T: Plain> Plain for &T {}
+
+pub(crate) fn plain<T: Plain>(_: &T) {}
 
 macro_rules! compute {
-    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr, $alone:expr) => {
-        match ($crate::__mutfork::alone!($alone), $a, $b) {
-            (_, a, b) => if $crate::__mutfork::hit($mutant) { a $to b } else { a $from b },
+    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {
+        match ($a, $b) {
+            (a, b) => {
+                $crate::__mutfork::plain(&a);
+                $crate::__mutfork::plain(&b);
+                if $crate::__mutfork::hit($mutant) { a $to b } else { a $from b }
+            }
         }
-    };
-}
-
-/// Where nothing is borrowed for longer than this, the mutant is its own text.
-macro_rules! compute_plain {
-    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr, $alone:expr) => {
-        if $crate::__mutfork::hit($mutant) { $alone } else { $a $from $b }
     };
 }
 
 /// Asked before the operands, whose order depends on their types.
 macro_rules! assign {
-    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {
+    ($mutant:literal, $a:expr, $from:tt $to:tt, $b:expr) => {{
+        // Never runs, and never gets to what follows: nothing is moved here.
+        if false {
+            $crate::__mutfork::plain(&$a);
+            $crate::__mutfork::plain(&$b);
+            loop {}
+        }
         if $crate::__mutfork::hit($mutant) { $a $to $b } else { $a $from $b }
-    };
+    }};
 }
 
 /// Asked before the right side, which one of the two forms does not run. What the
@@ -159,9 +166,12 @@ macro_rules! decide {
 }
 
 macro_rules! negate {
-    ($mutant:literal, $a:expr, $alone:expr) => {
-        match ($crate::__mutfork::alone!($alone), $a) {
-            (_, a) => if $crate::__mutfork::hit($mutant) { a } else { !a },
+    ($mutant:literal, $a:expr) => {
+        match $a {
+            a => {
+                $crate::__mutfork::plain(&a);
+                if $crate::__mutfork::hit($mutant) { a } else { !a }
+            }
         }
     };
 }
@@ -172,4 +182,4 @@ macro_rules! literal {
     };
 }
 
-pub(crate) use {alone, assign, compare, compute, compute_plain, decide, literal, negate};
+pub(crate) use {assign, compare, compute, decide, literal, negate};

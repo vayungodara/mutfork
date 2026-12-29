@@ -127,7 +127,7 @@ This is the default engine, `legacy`. The drawing shows the Redis ledger. `postg
    killed or survived
 ```
 
-1. Every mutant is compiled in behind a switch. One that cannot be, or does not compile with the others, is left out and gets a fork and a build of its own as with `legacy`. An example is `a || b || c` with the last `||` changed: that is `a || (b && c)`, and no switch at one operator makes it so.
+1. Every mutant is compiled in behind a switch. One that cannot be, or does not compile with the others, is left out and gets a fork and a build of its own as with `legacy`. An example is `a || b || c` with the last `||` changed: that is `a || (b && c)`, and no switch at one operator makes it so. Another is `+` between two values of a type of your own: the compiler may read the line in another way with `-` there, so only arithmetic on Rust's own numbers is switched.
 2. At a comparison of plain values, such as numbers and strings, the test works out both results. While they are the same, the mutant makes no difference and the test goes on. A mutant that never makes a difference has survived, and no fork was needed to know it.
 3. When they first differ, or at any other mutant, the test stands still, the VM is captured, and the test goes on unmutated. The capture is this mutant's own point.
 4. In the fork, mutfork's [guest service](guest/README.md) answers Virtax's `after-start-from-point` hook by switching the mutant on. mutfork takes no verdict from a fork until the agent in it has said that it is a fork, which machine it is, and that this mutant is on.
