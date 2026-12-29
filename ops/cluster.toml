@@ -55,3 +55,13 @@ size = "64GiB"
 [[ingress]]
 name = "ingress-0"
 addresses = ["192.0.2.10"] # CHANGE: the host's address
+
+# For `mutfork run --engine midtest`: the agent that switches a mutant on inside a
+# fork. `guest/push REGISTRY/REPOSITORY` builds it and prints this entry, filled in.
+# `ops/live.sh` does that and the rest by itself.
+#
+# [[cluster.guest_services]]
+# name = "mutfork"
+# image = "registry.example.com/mutfork-guest:0123456789ab"
+# command = ["/bin/mutfork-guest"]
+# hooks = ["after-start-from-point"]

@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Label of the KVM runner for the live job
+        default: ubuntu-26.04
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: fmt, clippy, tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # From rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  # Every mutant of both PostgreSQL examples gets the same verdict from both engines,
+  # each on its own copy of a database on a real server. Real processes, but no VMs.
+  postgres:
+    name: engine parity on PostgreSQL
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          sh examples/postgres-orders/setup.sh
+          sh examples/postgres-settlement/setup.sh
+      - run: >-
+          cargo test --locked --test postgres_orders --test postgres_settlement
+          -- --include-ignored
+
+  # A one-server Virtax cluster on the runner itself, and mutfork on it with real VM
+  # forks: the contract tests, and the parity of all engines on every example. By hand
+  # only, because it needs a runner with KVM. GitHub's own Linux runners have it but do
+  # not promise it; a self-hosted one is chosen by its label.
+  live:
+    name: live on Virtax (KVM)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Describe this runner as a cluster
+        run: |
+          test -e /dev/kvm || { echo '::error::this runner has no KVM'; exit 1; }
+          read -r card address <<END
+          $(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "src") s = $(i + 1) } } END { print d, s }')
+          END
+          mkdir -p "$RUNNER_TEMP/cluster" ~/.ssh
+          sed -e "s/ubuntu@192\.0\.2\.10/$USER@$address/; s/192\.0\.2\.10/$address/; s/\"eth0\"/\"$card\"/; s/64GiB/${POOL:-24GiB}/" \
+            ops/cluster.toml >"$RUNNER_TEMP/cluster/cluster.toml"
+          # virtax-install reaches every host by ssh, this one too.
+          [ -e ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >>~/.ssh/authorized_keys
+          chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys
+          sudo systemctl start ssh
+          ssh-keyscan -t ed25519 "$address" >>~/.ssh/known_hosts
+      - name: Install Virtax, then test and compare on it
+        run: ops/live.sh "$RUNNER_TEMP/cluster/cluster.toml" "$RUNNER_TEMP/live-results"
+        env:
+          FRESH: 1
+          QUICK: 1
+          BENCH: --memory 1G --timeout 60
+          NOTE: VMs inside a CI runner's VM, so slower than on a host of its own.
+      - run: cat "$RUNNER_TEMP"/live-results/parity/*/bench.md >>"$GITHUB_STEP_SUMMARY"
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: live-results
+          path: ${{ runner.temp }}/live-results
